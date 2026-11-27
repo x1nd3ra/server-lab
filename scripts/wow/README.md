@@ -10,6 +10,7 @@ Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive
 - `wow-build` builds and installs from the configured build directory with both servers stopped.
 - `wow-update` fetches and previews upstream changes for the core and modules.
 - `wow-world`, `wow-pb`, `wow-ah` and `wow-tm` open the migrated configs.
+- `wow-config-update` runs the interactive Config Merger as `azerothcore`, with a snapshot under `/var/lib/azerothcore/wow-config-update-backups`. The split source/runtime paths passed a disposable fixture test. The migrated command has yet to run on Debian.
 - `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths.
 
 The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. The maintainer sourced the packaged file on Debian on 28 November 2026, started both servers as `azerothcore`, and verified that an orderly `wow-stop` left neither process running.
