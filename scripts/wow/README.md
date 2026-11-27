@@ -12,7 +12,7 @@ Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive
 - `wow-world`, `wow-pb`, `wow-ah` and `wow-tm` open the migrated configs.
 - `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths.
 
-The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. Installation and verification of the packaged file on Debian are pending.
+The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. The maintainer sourced the packaged file on Debian on 28 November 2026, started both servers as `azerothcore`, and verified that an orderly `wow-stop` left neither process running.
 
 ## Scripts and test status
 
