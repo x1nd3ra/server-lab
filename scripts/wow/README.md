@@ -2,6 +2,18 @@
 
 Helper scripts for an AzerothCore + Playerbots server on Debian. Operators use them through aliases; see the [daily operations guide](../../docs/wow/30-daily-operations.md) and the [alias reference](../../docs/reference/bashrc-aliases.md). Read a script before using one that changes databases or configuration files.
 
+## Migrated native installation
+
+Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive Bash configuration, after any existing WoW aliases or functions. It uses the `azerothcore` service account and the installed runtime under `/opt/azerothcore`. The archive wrappers use the root-owned scripts in `/root/x1nd3ra-server-lab/scripts/wow` and write to `/srv/backups/azerothcore`.
+
+- `wow-start`, `wow-stop`, `wow` and `wow-auth` manage the service account's tmux sessions.
+- `wow-build` builds and installs from the configured build directory with both servers stopped.
+- `wow-update` fetches and previews upstream changes for the core and modules.
+- `wow-world`, `wow-pb`, `wow-ah` and `wow-tm` open the migrated configs.
+- `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths.
+
+The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. Installation and verification of the packaged file on Debian are pending.
+
 ## Scripts and test status
 
 "Debian" means the maintainer ran it on their own server and reported the result. "Sandbox" means an AI agent ran it with mock commands. Full history is in [ROADMAP.md](../../ROADMAP.md).
