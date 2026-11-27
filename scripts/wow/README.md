@@ -1,0 +1,102 @@
+# WoW scripts
+
+Helper scripts for an AzerothCore + Playerbots server on Debian. Operators use them through aliases; see the [daily operations guide](../../docs/wow/30-daily-operations.md) and the [alias reference](../../docs/reference/bashrc-aliases.md). Read a script before using one that changes databases or configuration files.
+
+## Scripts and test status
+
+"Debian" means the maintainer ran it on their own server and reported the result. "Sandbox" means an AI agent ran it with mock commands. Full history is in [ROADMAP.md](../../ROADMAP.md).
+
+| Script | Alias | Tested | Where |
+|---|---|---|---|
+| `wow-start.sh` | `wow-start` | Syntax check, mock test, real start: both sessions started, login worked | Debian, 4 Nov 2026 |
+| `wow-backup.sh` | `wow-backup`, `wow-backup-full` | Mock harness (12 stages); real MySQL 8.4.11 on a throwaway instance (9 stages, with `wow-restore`); live Standard and Full archives | Debian, 4-5 Nov 2026 |
+| `wow-restore.sh` | `wow-restore` | Mock suite (16 stages); real MySQL on a throwaway instance; two live restore drills | Sandbox; Debian, 5 Nov 2026 |
+| `wow-config-update.sh` | `wow-config-update` | Reviewed against the Config Merger source; mock test; run on the live config: snapshot created, no missing options in 2 main and 4 module configs | Debian, 4 Nov 2026 |
+| `wow-config-overwrite.sh` | `wow-config-overwrite` | 9-stage harness on a disposable fixture (not the live config); real `pgrep` process-name check confirmed against both running servers | Debian, 4 Nov 2026 |
+| `wow-config-revert.sh` | `wow-config-revert` | Same harness and check as `wow-config-overwrite.sh` | Debian, 4 Nov 2026 |
+
+Nothing here is tested on other systems. The scripts are written for the maintainer's Debian 13 layout under `/root`.
+
+## What each script does
+
+**`wow-start.sh`**
+- Checks that `tmux` exists and that `authserver` and `worldserver` exist and are executable in `~/azerothcore-wotlk/env/dist/bin/`.
+- For each of `wow-auth` and `wow-world`: skips it if the tmux session exists. Otherwise creates a detached session in the binary directory and sends `./authserver` or `./worldserver` to that session's pane.
+- Reports a failed session creation or send, and exits with a failure status. If the session exists but the command could not be sent, the session stays open for inspection.
+- Success means the commands were submitted. It does not prove the server finished starting.
+- A shell stays open in each session if a server process exits, so the output can be read.
+
+**`wow-backup.sh`** and **`wow-restore.sh`**: see the [backup and restore guide](../../docs/wow/40-backup-restore.md) and the header comment of each script.
+
+`wow-backup.sh` runs one `mysqldump` per database with `--lock-all-tables`. That takes a global read lock for the length of that one dump and releases it before the next. See the [mysqldump reference](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html).
+
+**`wow-config-update.sh`**
+- Checks its prerequisites and makes a private snapshot of the installed configuration directory.
+- Checks the required paths, Python 3, the main configuration files and their templates, and access to the configuration directories. Warns about module templates that have no live `.conf` file, because the upstream merger skips them.
+- Runs the Config Merger for `both` (authserver and worldserver) and `modules`, interactively.
+- The upstream merger also writes timestamped per-file `.bak` copies when it adds options, but it does not check that a backup copy succeeded before writing (source review of the [Playerbots-fork merger](https://github.com/mod-playerbots/azerothcore-wotlk/blob/Playerbot/apps/config-merger/python/config_merger.py)). The script's own full snapshot is the safeguard: it aborts if that snapshot fails.
+- The snapshot goes to `~/wow-config-update-backups/` and gets a `COMPLETE` marker only after the copy succeeds.
+- Stops if a merger process returns a non-zero status.
+- Keep the snapshot for reference.
+
+**`wow-config-overwrite.sh`**
+- Exceptional reset tool, not an update tool. Use `wow-config-update` when the Config Merger is enough.
+- Refuses to run while `authserver` or `worldserver` is running (checked with `pgrep`).
+- Previews every target and needs the exact phrase `OVERWRITE CONFIGS`.
+- Snapshots the targets under `$HOME/wow-config-overwrite-backups/` first, recording each as existing or newly created.
+- Main templates come from `env/dist/etc/*.conf.dist`; module templates from each module's `conf/` directory. Existing custom values in the listed files are replaced.
+- A manifest in each snapshot records whether each target was `EXISTING` or `NEW`. The snapshot is marked complete only after every pre-existing target is copied. It then copies and verifies each template.
+
+**`wow-config-revert.sh`**
+- Lists complete overwrite and pre-revert snapshots, newest first.
+- After you pick one and type `REVERT CONFIGS`, it restores files recorded as existing and removes files recorded as newly created.
+- Makes a fresh snapshot of the affected files first, so the pre-revert state can be reapplied.
+- Refuses to run while `authserver` or `worldserver` is running.
+
+## How the aliases call the scripts
+
+Each alias runs the script with Bash, so the script needs no executable permission and no `./`:
+
+~~~bash
+bash "$SERVER_LAB_DIR/scripts/wow/wow-start.sh"
+~~~
+
+`SERVER_LAB_DIR` is set near the top of the alias block in `/root/.bashrc`.
+
+## Running the tests
+
+Config scripts. The test builds a disposable fake AzerothCore tree under `/tmp` and leaves it in place for inspection. It does not read or change the real `~/azerothcore-wotlk` configuration. Its process-running branch uses a `pgrep` stub; the real `pgrep -a -x` check was confirmed separately on 4 November 2026 with both servers running.
+
+~~~bash
+bash "$SERVER_LAB_DIR/scripts/wow/tests/test-config-overwrite.sh"
+~~~
+
+Backup script with mock `pgrep`, `mysql` and `mysqldump` (builds a fake AzerothCore tree under `/tmp`, does not contact MySQL, keeps its workspace):
+
+~~~bash
+bash "$SERVER_LAB_DIR/scripts/wow/tests/test-backup.sh"
+~~~
+
+Restore script with a mock database (no MySQL needed):
+
+~~~bash
+bash "$SERVER_LAB_DIR/scripts/wow/tests/test-restore.sh"
+~~~
+
+Backup and restore against real MySQL (needs root):
+
+~~~bash
+bash "$SERVER_LAB_DIR/scripts/wow/tests/test-backup-mysql.sh"
+~~~
+
+The MySQL test:
+- starts a throwaway MySQL instance in `/var/tmp`, on a private Unix socket, with TCP networking and the MySQL X Plugin off where supported, and ignoring option files;
+- runs real Standard and Full backups, imports them into a second throwaway instance, and checks data and database objects;
+- runs the real `wow-restore.sh` against the throwaway instance (stage 9);
+- mocks `pgrep`, so it can run while the WoW servers are running;
+- never touches the system MySQL socket, the `acore_*` databases or the live configuration;
+- removes its workspace on success. On failure it stops its MySQL process and keeps the workspace and logs.
+
+The throwaway instance is prepared with `mysqld --initialize-insecure` ([MySQL reference](https://dev.mysql.com/doc/refman/8.4/en/data-directory-initialization.html)).
+
+If the logs suggest an AppArmor denial for `mysqld` using `/var/tmp`, read the exact denial. Do not disable AppArmor and do not use the production datadir.
