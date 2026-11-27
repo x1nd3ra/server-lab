@@ -1,7 +1,7 @@
 # Source from the Debian administrator's interactive Bash configuration.
 # STATUS: Based on commands tested on Debian. Test this file after installation.
 unalias wow wow-auth wow-start wow-stop wow-build wow-update wow-updatemods \
-    wow-world wow-pb wow-ah wow-tm wow-backup wow-backup-full wow-restore 2>/dev/null || true
+    wow-world wow-pb wow-ah wow-tm wow-config-update wow-backup wow-backup-full wow-restore 2>/dev/null || true
 
 _acore_tmux() {
     sudo -u azerothcore -H tmux "$@"
@@ -119,3 +119,14 @@ _acore_archive() {
 wow-backup() { _acore_archive wow-backup.sh "$@"; }
 wow-backup-full() { wow-backup --full "$@"; }
 wow-restore() { _acore_archive wow-restore.sh "$@"; }
+
+wow-config-update() {
+    local script="${BASH_SOURCE[0]%/*}/wow-config-update.sh"
+    local merger_wrapper
+    merger_wrapper=$(cat -- "$script") || return
+
+    # Pass the wrapper as command text so the service account need not traverse
+    # the administrator's home. Keep standard input available for merge prompts.
+    sudo -u azerothcore -H env ACORE_DIR=/opt/azerothcore \
+        ACORE_SOURCE_DIR=/opt/azerothcore/src bash -c "$merger_wrapper"
+}
