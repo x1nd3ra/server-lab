@@ -12,7 +12,8 @@ fi
 
 ACORE_DIR="${ACORE_DIR:-$HOME/azerothcore-wotlk}"
 ETC_DIR="$ACORE_DIR/env/dist/etc"
-MODULE_SOURCE_DIR="$ACORE_DIR/modules"
+ACORE_SOURCE_DIR="${ACORE_SOURCE_DIR:-$ACORE_DIR}"
+MODULE_SOURCE_DIR="$ACORE_SOURCE_DIR/modules"
 BACKUP_ROOT="${WOW_CONFIG_OVERWRITE_BACKUP_ROOT:-$HOME/wow-config-overwrite-backups}"
 
 fail() {
