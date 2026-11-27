@@ -12,8 +12,9 @@ if [[ -z "${HOME:-}" ]]; then
     exit 1
 fi
 
-ACORE_DIR="$HOME/azerothcore-wotlk"
-MERGER="$ACORE_DIR/apps/config-merger/python/config_merger.py"
+ACORE_DIR="${ACORE_DIR:-$HOME/azerothcore-wotlk}"
+ACORE_SOURCE_DIR="${ACORE_SOURCE_DIR:-$ACORE_DIR}"
+MERGER="$ACORE_SOURCE_DIR/apps/config-merger/python/config_merger.py"
 ETC_DIR="$ACORE_DIR/env/dist/etc"
 MODULES_DIR="$ETC_DIR/modules"
 
