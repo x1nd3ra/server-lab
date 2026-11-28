@@ -4,7 +4,15 @@ Helper scripts for an AzerothCore + Playerbots server on Debian. Operators use t
 
 ## Migrated native installation
 
-Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive Bash configuration, after any existing WoW aliases or functions. It uses the `azerothcore` service account and the installed runtime under `/opt/azerothcore`. The archive wrappers use the root-owned scripts in `/root/x1nd3ra-server-lab/scripts/wow` and write to `/srv/backups/azerothcore`.
+Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive Bash configuration, after any existing WoW aliases or functions. It uses the `azerothcore` service account and the installed runtime under `/opt/azerothcore`. The archive wrappers use the root-owned scripts in `/usr/local/lib/server-lab/wow` and write to `/srv/backups/azerothcore`.
+
+Install both archive scripts from the reviewed checkout. Reinstall the pair after updates to either script.
+
+~~~bash
+sudo install -d -o root -g root -m 0755 /usr/local/lib/server-lab/wow
+sudo install -o root -g root -m 0644 \
+    ~/server-lab/scripts/wow/wow-{backup,restore}.sh /usr/local/lib/server-lab/wow/
+~~~
 
 - `wow-start`, `wow-stop`, `wow` and `wow-auth` manage the service account's tmux sessions.
 - `wow-build` builds and installs from the configured build directory with both servers stopped. `wow-compile` cleans and rebuilds the same configured build directory before installing.
