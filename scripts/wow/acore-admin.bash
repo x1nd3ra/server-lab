@@ -62,7 +62,8 @@ wow-stop() {
 
     if pgrep -u azerothcore -x worldserver >/dev/null; then
         pane=$(_acore_server_pane wow-world worldserver) || return
-        _acore_tmux send-keys -t "$pane" 'server shutdown 20' Enter || return
+        # Clear any partial console input before submitting the shutdown command.
+        _acore_tmux send-keys -t "$pane" C-u 'server shutdown 20' Enter || return
         _acore_wait_for_stop worldserver || return
     fi
 
