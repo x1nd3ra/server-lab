@@ -124,8 +124,13 @@ wow-tm() { _acore_edit modules/transmog.conf; }
 _acore_archive() {
     local script=$1
     shift
+    local archive_tool="/usr/local/lib/server-lab/wow/$script"
+    if [[ ! -r "$archive_tool" ]]; then
+        printf 'Archive tool missing: %s. See the server-lab WoW README for installation.\n' "$archive_tool" >&2
+        return 1
+    fi
     sudo -H env ACORE_DIR=/opt/azerothcore WOW_BACKUP_DIR=/srv/backups/azerothcore \
-        bash "/root/x1nd3ra-server-lab/scripts/wow/$script" "$@"
+        bash "$archive_tool" "$@"
 }
 
 wow-backup() { _acore_archive wow-backup.sh "$@"; }
