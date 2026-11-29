@@ -1,22 +1,49 @@
 # Source from the Debian administrator's interactive Bash configuration.
-# STATUS: Based on commands tested on Debian. Test this file after installation.
-unalias wow wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
-    wow-world wow-pb wow-ah wow-tm wow-config-update wow-config-overwrite wow-config-revert wow-backup wow-backup-full wow-restore 2>/dev/null || true
+# STATUS: Mock-tested in a sandbox (tests/test-acore-admin.sh). Not yet run on
+# Debian since the settings block, module discovery, wow-conf, wow-build JOBS and
+# installed-config-script changes. wow-start and wow-stop kept their earlier
+# verified logic; only literals were replaced by the settings below.
+#
+# RULES FOR THIS FILE
+#   * No module names. Modules are discovered from the filesystem.
+#   * Site-specific values live in the settings block only.
+#   * Plain commands. A trick is allowed only with a comment saying why.
 
+# ---------------------------------------------------------------- settings ---
+# Set any of these before sourcing this file to override the default.
+: "${ACORE_USER:=azerothcore}"                              # service account
+: "${ACORE_ROOT:=/opt/azerothcore}"                         # src/, build/, env/dist/
+: "${ACORE_BACKUP_DIR:=/srv/backups/azerothcore}"           # archives
+: "${ACORE_SCRIPT_DIR:=/usr/local/lib/server-lab/wow}"      # root-owned script copies
+: "${ACORE_BUILD_JOBS:=2}"                                  # default for wow-build / wow-compile
+: "${ACORE_AUTH_SESSION:=wow-auth}"                         # tmux session names
+: "${ACORE_WORLD_SESSION:=wow-world}"
+
+# Remove commands from earlier versions of this file, including the module
+# shortcuts that wow-conf replaced.
+unalias wow wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
+    wow-world wow-conf wow-pb wow-ah wow-tm wow-config-update wow-config-overwrite \
+    wow-config-revert wow-backup wow-backup-full wow-restore 2>/dev/null || true
+unset -f wow-pb wow-ah wow-tm 2>/dev/null || true
+
+# ------------------------------------------------------------------- tmux ---
 _acore_tmux() {
-    sudo -u azerothcore -H tmux "$@"
+    sudo -u "$ACORE_USER" -H tmux "$@"
 }
 
-wow() { _acore_tmux attach -t '=wow-world'; }
-wow-auth() { _acore_tmux attach -t '=wow-auth'; }
+wow() { _acore_tmux attach -t "=$ACORE_WORLD_SESSION"; }
+wow-auth() { _acore_tmux attach -t "=$ACORE_AUTH_SESSION"; }
 
 wow-start() {
-    local runtime=/opt/azerothcore/env/dist
+    local runtime="$ACORE_ROOT/env/dist"
     local server session
     sudo -v || return
 
     for server in auth world; do
-        session="wow-$server"
+        case $server in
+            auth) session=$ACORE_AUTH_SESSION ;;
+            world) session=$ACORE_WORLD_SESSION ;;
+        esac
         if _acore_tmux has-session -t "=$session" 2>/dev/null; then
             printf 'Session already exists: %s\n' "$session"
             continue
@@ -35,13 +62,17 @@ wow-start() {
 _acore_wait_for_stop() {
     local process=$1 elapsed
     for ((elapsed = 0; elapsed < 60; elapsed++)); do
-        pgrep -u azerothcore -x "$process" >/dev/null || return 0
+        pgrep -u "$ACORE_USER" -x "$process" >/dev/null || return 0
         sleep 1
     done
     printf '%s is still running. Inspect its tmux console.\n' "$process" >&2
     return 1
 }
 
+# TRICK (kept): the world console reads commands from the terminal, so the
+# orderly stop types into the tmux pane. This finds the pane by matching the
+# server's process ID to the pane's process ID, so it never types into another
+# program. A simpler method needs the server's remote console or a service unit.
 _acore_server_pane() {
     local session=$1 process=$2 pane
     pane=$(_acore_tmux list-panes -t "=$session" \
@@ -49,7 +80,7 @@ _acore_server_pane() {
     local pane_id pane_pid
     read -r pane_id pane_pid <<< "$pane"
     if [[ "$pane" == *$'\n'* ]] ||
-        ! pgrep -u azerothcore -x "$process" | grep -Fxq "$pane_pid"; then
+        ! pgrep -u "$ACORE_USER" -x "$process" | grep -Fxq "$pane_pid"; then
         printf 'Cannot identify the server pane in %s.\n' "$session" >&2
         return 1
     fi
@@ -60,92 +91,190 @@ wow-stop() {
     local pane
     sudo -v || return
 
-    if pgrep -u azerothcore -x worldserver >/dev/null; then
-        pane=$(_acore_server_pane wow-world worldserver) || return
+    if pgrep -u "$ACORE_USER" -x worldserver >/dev/null; then
+        pane=$(_acore_server_pane "$ACORE_WORLD_SESSION" worldserver) || return
         # Clear any partial console input before submitting the shutdown command.
         _acore_tmux send-keys -t "$pane" C-u 'server shutdown 20' Enter || return
         _acore_wait_for_stop worldserver || return
     fi
 
-    if pgrep -u azerothcore -x authserver >/dev/null; then
-        pane=$(_acore_server_pane wow-auth authserver) || return
+    if pgrep -u "$ACORE_USER" -x authserver >/dev/null; then
+        pane=$(_acore_server_pane "$ACORE_AUTH_SESSION" authserver) || return
         _acore_tmux send-keys -t "$pane" C-c || return
         _acore_wait_for_stop authserver || return
     fi
     printf 'Both migrated server processes are stopped.\n'
 }
 
+# ------------------------------------------------------------------ build ---
+_acore_build_usage() {
+    printf 'Usage: %s [JOBS]   (JOBS is a whole number of 1 or more; default %s)\n' \
+        "$1" "$ACORE_BUILD_JOBS" >&2
+}
+
+# _acore_build JOBS [EXTRA_BUILD_OPTION...]
+# Configure again (keeps cached options, so added or removed module folders are
+# picked up), build, then install. Each step runs only if the previous one passed.
 _acore_build() {
-    if pgrep -x 'authserver|worldserver' >/dev/null; then
+    local jobs=$1
+    shift
+    if pgrep -x authserver >/dev/null || pgrep -x worldserver >/dev/null; then
         printf 'Stop AzerothCore before rebuilding and installing.\n' >&2
         return 1
     fi
-    sudo -u azerothcore -H bash -c '
-        set -e
-        cd /opt/azerothcore/build
-        cmake --build . --parallel 2 "$@"
-        cmake --install .
-    ' bash "$@"
+    sudo -u "$ACORE_USER" -H cmake -S "$ACORE_ROOT/src" -B "$ACORE_ROOT/build" &&
+        sudo -u "$ACORE_USER" -H cmake --build "$ACORE_ROOT/build" --parallel "$jobs" "$@" &&
+        sudo -u "$ACORE_USER" -H cmake --install "$ACORE_ROOT/build"
 }
 
-wow-build() { _acore_build; }
-wow-compile() { _acore_build --clean-first; }
+wow-build() {
+    (( $# <= 1 )) && [[ ${1:-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
+        { _acore_build_usage wow-build; return 1; }
+    _acore_build "${1:-$ACORE_BUILD_JOBS}"
+}
 
+wow-compile() {
+    (( $# <= 1 )) && [[ ${1:-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
+        { _acore_build_usage wow-compile; return 1; }
+    _acore_build "${1:-$ACORE_BUILD_JOBS}" --clean-first
+}
+
+# ----------------------------------------------------------------- update ---
+# Preview only. Finds the core checkout and every module folder that is a Git
+# checkout. A folder that is not a checkout is skipped. One failing repository
+# does not stop the others; the exit status is 1 if any failed.
+# The inline script runs as the service account because it owns the checkouts.
 _acore_update_preview() {
-    sudo -u azerothcore -H bash -s -- "$@" <<'CHECK'
-set -euo pipefail
-cd /opt/azerothcore/src
-for repo in "$@"; do
-    printf '\n%s\n' "$repo"
-    git -C "$repo" fetch
-    git -C "$repo" status --short --branch
-    git -C "$repo" log -5 --oneline 'HEAD..@{upstream}'
+    local scope=$1
+    sudo -u "$ACORE_USER" -H bash -s -- "$ACORE_ROOT/src" "$scope" <<'CHECK'
+cd "$1" || exit 1
+scope=$2
+failed=0
+repos=()
+[[ $scope == all ]] && repos+=(.)
+for dir in modules/*/; do
+    [[ -d $dir ]] && repos+=("${dir%/}")
 done
+for repo in "${repos[@]}"; do
+    name=${repo##*/}
+    [[ $repo == . ]] && name=core
+    printf '\n== %s\n' "$name"
+    if [[ ! -e $repo/.git ]]; then
+        if [[ $repo == . ]]; then
+            printf 'ERROR: not a Git checkout.\n'
+            failed=1
+        else
+            printf 'Skipped: not a Git checkout.\n'
+        fi
+        continue
+    fi
+    if ! git -C "$repo" fetch --quiet; then
+        printf 'ERROR: git fetch failed.\n'
+        failed=1
+        continue
+    fi
+    git -C "$repo" status --short --branch
+    if ! git -C "$repo" rev-parse --verify --quiet '@{upstream}' >/dev/null; then
+        printf 'ERROR: no upstream branch is set, so there is nothing to compare.\n'
+        failed=1
+        continue
+    fi
+    incoming=$(git -C "$repo" log -5 --oneline 'HEAD..@{upstream}')
+    if [[ -z $incoming ]]; then
+        printf 'Up to date.\n'
+    else
+        printf 'Incoming commits (newest 5):\n%s\n' "$incoming"
+    fi
+done
+exit "$failed"
 CHECK
 }
 
-wow-update() {
-    _acore_update_preview . modules/mod-playerbots modules/mod-ah-bot-plus modules/mod-transmog
+wow-update() { _acore_update_preview all; }
+wow-updatemods() { _acore_update_preview modules; }
+
+# ----------------------------------------------------------------- config ---
+# wow-conf [NAME]
+# No argument: list the configuration files. NAME is the file name without
+# .conf, or a part of it. An exact match wins; otherwise a part must match
+# exactly one file.
+wow-conf() {
+    local etc="$ACORE_ROOT/env/dist/etc"
+    local query=${1:-} list file name base
+    local -a names=() exact=() partial=()
+
+    list=$(sudo -u "$ACORE_USER" -H find "$etc" -maxdepth 2 -type f -name '*.conf') || return
+    [[ -n $list ]] || { printf 'No .conf files found under %s.\n' "$etc" >&2; return 1; }
+    while IFS= read -r file; do
+        name=${file#"$etc"/}
+        names+=("${name%.conf}")
+    done < <(sort <<< "$list")
+
+    if [[ -z $query ]]; then
+        printf '%s\n' "${names[@]}"
+        return 0
+    fi
+    query=${query%.conf}
+    for name in "${names[@]}"; do
+        base=${name##*/}
+        if [[ $name == "$query" || $base == "$query" ]]; then
+            exact+=("$name")
+        elif [[ $name == *"$query"* ]]; then
+            partial+=("$name")
+        fi
+    done
+    if (( ${#exact[@]} == 1 )); then
+        sudo -u "$ACORE_USER" -H nano "$etc/${exact[0]}.conf"
+    elif (( ${#exact[@]} > 1 )); then
+        printf 'More than one file is named "%s":\n' "$query" >&2
+        printf '  %s\n' "${exact[@]}" >&2
+        return 1
+    elif (( ${#partial[@]} == 1 )); then
+        sudo -u "$ACORE_USER" -H nano "$etc/${partial[0]}.conf"
+    elif (( ${#partial[@]} > 1 )); then
+        printf '"%s" matches more than one file. Use a longer name:\n' "$query" >&2
+        printf '  %s\n' "${partial[@]}" >&2
+        return 1
+    else
+        printf 'No configuration file matches "%s". Run wow-conf to list them.\n' "$query" >&2
+        return 1
+    fi
 }
 
-wow-updatemods() {
-    _acore_update_preview modules/mod-playerbots modules/mod-ah-bot-plus modules/mod-transmog
+wow-world() { wow-conf worldserver; }
+
+# -------------------------------------------------- installed script copies ---
+# The wrappers below run root-owned copies in $ACORE_SCRIPT_DIR, so a script
+# cannot be changed by the account that runs it and nothing depends on the
+# administrator's home folder. Install them as described in the server-lab WoW README.
+_acore_require_script() {
+    local path="$ACORE_SCRIPT_DIR/$1"
+    if [[ ! -r "$path" ]]; then
+        printf 'Script missing: %s. See the server-lab WoW README for installation.\n' "$path" >&2
+        return 1
+    fi
 }
 
-_acore_edit() {
-    sudo -u azerothcore -H nano "/opt/azerothcore/env/dist/etc/$1"
-}
-
-wow-world() { _acore_edit worldserver.conf; }
-wow-pb() { _acore_edit modules/playerbots.conf; }
-wow-ah() { _acore_edit modules/mod_ahbot.conf; }
-wow-tm() { _acore_edit modules/transmog.conf; }
-
+# Archive scripts run as root.
 _acore_archive() {
     local script=$1
     shift
-    local archive_tool="/usr/local/lib/server-lab/wow/$script"
-    if [[ ! -r "$archive_tool" ]]; then
-        printf 'Archive tool missing: %s. See the server-lab WoW README for installation.\n' "$archive_tool" >&2
-        return 1
-    fi
-    sudo -H env ACORE_DIR=/opt/azerothcore WOW_BACKUP_DIR=/srv/backups/azerothcore \
-        bash "$archive_tool" "$@"
+    _acore_require_script "$script" || return
+    sudo -H env ACORE_DIR="$ACORE_ROOT" WOW_BACKUP_DIR="$ACORE_BACKUP_DIR" \
+        bash "$ACORE_SCRIPT_DIR/$script" "$@"
 }
 
 wow-backup() { _acore_archive wow-backup.sh "$@"; }
 wow-backup-full() { wow-backup --full "$@"; }
 wow-restore() { _acore_archive wow-restore.sh "$@"; }
 
+# Configuration scripts run as the service account. Standard input stays on the
+# terminal for their prompts. sudo resets the environment, so pass paths with env.
 _acore_config() {
-    local script="${BASH_SOURCE[0]%/*}/$1"
-    local script_body
-    script_body=$(cat -- "$script") || return
-
-    # Pass the wrapper as command text so the service account need not traverse
-    # the administrator's home. Keep standard input available for merge prompts.
-    sudo -u azerothcore -H env ACORE_DIR=/opt/azerothcore \
-        ACORE_SOURCE_DIR=/opt/azerothcore/src bash -c "$script_body"
+    local script=$1
+    _acore_require_script "$script" || return
+    sudo -u "$ACORE_USER" -H env ACORE_DIR="$ACORE_ROOT" ACORE_SOURCE_DIR="$ACORE_ROOT/src" \
+        bash "$ACORE_SCRIPT_DIR/$script"
 }
 
 wow-config-update() { _acore_config wow-config-update.sh; }

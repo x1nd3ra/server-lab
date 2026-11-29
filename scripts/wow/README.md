@@ -4,25 +4,26 @@ Helper scripts for an AzerothCore + Playerbots server on Debian. Operators use t
 
 ## Migrated native installation
 
-Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive Bash configuration, after any existing WoW aliases or functions. It uses the `azerothcore` service account and the installed runtime under `/opt/azerothcore`. The archive wrappers use the root-owned scripts in `/usr/local/lib/server-lab/wow` and write to `/srv/backups/azerothcore`.
+Source [acore-admin.bash](acore-admin.bash) from the administrator's interactive Bash configuration, after any existing WoW aliases or functions. Its defaults are the `azerothcore` service account, the runtime under `/opt/azerothcore`, the root-owned scripts in `/usr/local/lib/server-lab/wow` and archives in `/srv/backups/azerothcore`. To use other values, set `ACORE_USER`, `ACORE_ROOT`, `ACORE_SCRIPT_DIR`, `ACORE_BACKUP_DIR`, `ACORE_BUILD_JOBS`, `ACORE_AUTH_SESSION` or `ACORE_WORLD_SESSION` before sourcing the file.
 
-Install both archive scripts from the reviewed checkout. Reinstall the pair after updates to either script.
+Install the archive and configuration scripts from the reviewed checkout. A wrapper prints `Script missing: PATH` until its script is installed. Reinstall after any script changes.
 
 ~~~bash
 sudo install -d -o root -g root -m 0755 /usr/local/lib/server-lab/wow
 sudo install -o root -g root -m 0644 \
-    ~/server-lab/scripts/wow/wow-{backup,restore}.sh /usr/local/lib/server-lab/wow/
+    ~/server-lab/scripts/wow/wow-{backup,restore,config-update,config-overwrite,config-revert}.sh \
+    /usr/local/lib/server-lab/wow/
 ~~~
 
 - `wow-start`, `wow-stop`, `wow` and `wow-auth` manage the service account's tmux sessions.
-- `wow-build` builds and installs from the configured build directory with both servers stopped. `wow-compile` cleans and rebuilds the same configured build directory before installing.
-- `wow-update` fetches and previews upstream changes for the core and modules. `wow-updatemods` previews the three module checkouts. Use the migrated upgrade guide to apply reviewed commits.
-- `wow-world`, `wow-pb`, `wow-ah` and `wow-tm` open the migrated configs.
+- `wow-build [JOBS]` runs CMake configure, build and install with both servers stopped. `wow-compile [JOBS]` does the same after a clean. JOBS defaults to `ACORE_BUILD_JOBS`.
+- `wow-update` fetches and previews upstream changes for the core and every Git checkout under `modules/`. `wow-updatemods` previews the modules only. Use the migrated upgrade guide to apply reviewed commits.
+- `wow-conf` lists the `.conf` files. `wow-conf NAME` opens one, by full or partial name. `wow-world` is `wow-conf worldserver`. This replaces `wow-pb`, `wow-ah` and `wow-tm`.
 - `wow-config-update` runs the interactive Config Merger as `azerothcore`, with a snapshot under `/var/lib/azerothcore/wow-config-update-backups`. The split source/runtime paths passed a disposable fixture test. The migrated command has yet to run on Debian.
 - `wow-config-overwrite` resets configs to templates. Review database connection and updater settings before restarting after a reset. `wow-config-revert` restores a selected reset or pre-revert snapshot. Both use `/var/lib/azerothcore/wow-config-overwrite-backups` and require stopped servers and typed confirmation. The nine-stage overwrite/revert harness passed with split paths on a disposable fixture.
 - `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths.
 
-The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. The maintainer sourced the packaged file on Debian on 28 November 2026, started both servers as `azerothcore`, and verified that an orderly `wow-stop` left neither process running.
+`tests/test-acore-admin.sh` covers the settings, update preview, `wow-conf`, build and the wrappers with mock commands in a sandbox. The changes to settings, module discovery, `wow-conf`, build and wrappers have not run on Debian yet. The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. The maintainer sourced the packaged file on Debian on 28 November 2026, started both servers as `azerothcore`, and verified that an orderly `wow-stop` left neither process running.
 
 ## Scripts and test status
 
