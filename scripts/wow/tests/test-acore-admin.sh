@@ -158,10 +158,14 @@ assert_eq "$overridden" "bob|7" "overrides survive being sourced twice"
 flags=$(env -i PATH="$PATH" HOME="$HOME" bash -c "source '$ADMIN_FILE'; printf '%s' \"\$-\"")
 assert_not_contains "$flags" "e" "sourcing must not turn on errexit"
 assert_not_contains "$flags" "u" "sourcing must not turn on nounset"
-stale=$(env -i PATH="$PATH" HOME="$HOME" bash -c \
+kept=$(env -i PATH="$PATH" HOME="$HOME" bash -c \
     "shopt -s expand_aliases; wow-pb() { :; }; alias wow-ah=true; source '$ADMIN_FILE'; \
-     declare -F wow-pb >/dev/null && printf 'function-left '; alias wow-ah >/dev/null 2>&1 && printf 'alias-left'; true")
-assert_eq "$stale" "" "stale module shortcuts are removed when the file is sourced"
+     declare -F wow-pb >/dev/null && printf 'function-kept '; alias wow-ah >/dev/null 2>&1 && printf 'alias-kept'; true")
+assert_eq "$kept" "function-kept alias-kept" "the reader's own shortcuts survive sourcing"
+stale=$(env -i PATH="$PATH" HOME="$HOME" bash -c \
+    "shopt -s expand_aliases; alias wow-start=true; source '$ADMIN_FILE'; \
+     alias wow-start >/dev/null 2>&1 && printf 'alias-left'; type -t wow-start")
+assert_eq "$stale" "function" "an old alias that hides a command is removed"
 # shellcheck source=/dev/null
 source "$ADMIN_FILE"
 pass

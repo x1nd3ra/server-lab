@@ -19,12 +19,12 @@
 : "${ACORE_AUTH_SESSION:=wow-auth}"                         # tmux session names
 : "${ACORE_WORLD_SESSION:=wow-world}"
 
-# Remove commands from earlier versions of this file, including the module
-# shortcuts that wow-conf replaced.
+# Remove aliases from earlier versions of this file. An alias would hide the
+# function of the same name. Shortcuts the reader defines for themselves, such as
+# wow-pb, are not touched.
 unalias wow wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
-    wow-world wow-conf wow-pb wow-ah wow-tm wow-config-update wow-config-overwrite \
+    wow-world wow-conf wow-config-update wow-config-overwrite \
     wow-config-revert wow-backup wow-backup-full wow-restore 2>/dev/null || true
-unset -f wow-pb wow-ah wow-tm 2>/dev/null || true
 
 # ------------------------------------------------------------------- tmux ---
 _acore_tmux() {
