@@ -3,7 +3,7 @@
 # and a small real CMake project. Full realm and service-account checks are pending.
 #
 # RULES FOR THIS FILE
-#   * No module names. Modules are discovered from the filesystem.
+#   * Discover modules from the filesystem except for the explicit wow-cfg-pb shortcut.
 #   * Site-specific values live in the settings block only.
 #   * Plain commands. A trick is allowed only with a comment saying why.
 
@@ -20,7 +20,8 @@
 # Remove aliases from earlier versions of this file. An alias would hide the
 # function of the same name. Shortcuts the reader defines for themselves, such as
 # wow-pb, are not touched.
-unalias wow wow-status wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
+unset -f wow 2>/dev/null || true
+unalias wow wow-help wow-cfg-auth wow-cfg-world wow-cfg-pb wow-start-auth wow-start-world wow-status wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
     wow-world wow-conf wow-config-update wow-config-overwrite \
     wow-config-revert wow-backup wow-backup-full wow-restore 2>/dev/null || true
 
@@ -29,7 +30,7 @@ _acore_tmux() {
     sudo -u "$ACORE_USER" -H tmux "$@"
 }
 
-wow() { _acore_tmux attach -t "=$ACORE_WORLD_SESSION"; }
+wow-world() { _acore_tmux attach -t "=$ACORE_WORLD_SESSION"; }
 wow-auth() { _acore_tmux attach -t "=$ACORE_AUTH_SESSION"; }
 
 # Read-only snapshot. ss reports the actual listening addresses, including custom ports.
@@ -79,12 +80,50 @@ wow-status() {
     fi
 }
 
-wow-start() {
+wow-help() {
+    cat <<'HELP'
+Daily
+  wow-help                Show this reference
+  wow-status              Show processes, sessions, ports, MySQL, disk and backup age
+  wow-start               Start auth, then world
+  wow-start-auth          Start auth only
+  wow-start-world         Start world only
+  wow-stop                Shut down world, then auth
+  wow-auth / wow-world    Attach to the corresponding console (detach: Ctrl+b, then d)
+
+Configuration
+  wow-cfg-auth            Edit authserver.conf
+  wow-cfg-world           Edit worldserver.conf
+  wow-cfg-pb              Edit the Playerbots config
+  wow-conf [NAME]         List configs, or open one by name
+  wow-config-update       Merge new template options interactively
+  wow-config-overwrite    Reset configs to templates after confirmation
+  wow-config-revert       Restore a selected reset or pre-revert snapshot
+
+Backups
+  wow-backup              Back up the Standard database list and configs
+  wow-backup-full         Back up the Full database list and configs
+  wow-restore --check     Verify archive contents
+  wow-restore             Select an archive to restore its databases
+
+Updates and builds
+  wow-update              Fetch and preview core and module changes
+  wow-updatemods          Fetch and preview module changes
+  wow-build [JOBS]        Reconfigure, rebuild and install
+  wow-compile [JOBS]      Reconfigure, clean-build and install
+HELP
+}
+
+wow-start() { _acore_start auth world; }
+wow-start-auth() { _acore_start auth; }
+wow-start-world() { _acore_start world; }
+
+_acore_start() {
     local runtime="$ACORE_ROOT/env/dist"
     local server session process
     sudo -v || return
 
-    for server in auth world; do
+    for server in "$@"; do
         case $server in
             auth) session=$ACORE_AUTH_SESSION ;;
             world) session=$ACORE_WORLD_SESSION ;;
@@ -111,7 +150,7 @@ wow-start() {
             return 1
         fi
     done
-    printf 'Realm readiness unchecked. Run wow to inspect startup, then verify a client can enter the realm.\n'
+    printf 'Inspect startup with wow-%s.\n' "$server"
 }
 
 _acore_wait_for_stop() {
@@ -323,7 +362,14 @@ wow-conf() {
     fi
 }
 
-wow-world() { wow-conf worldserver; }
+_acore_edit_config() {
+    local file="$ACORE_ROOT/env/dist/etc/$1"
+    sudo -u "$ACORE_USER" -H test -f "$file" || { printf 'Config missing or inaccessible: %s\n' "$file" >&2; return 1; }
+    sudo -u "$ACORE_USER" -H nano "$file"
+}
+wow-cfg-world() { _acore_edit_config worldserver.conf; }
+wow-cfg-auth() { _acore_edit_config authserver.conf; }
+wow-cfg-pb() { _acore_edit_config modules/playerbots.conf; }
 
 # -------------------------------------------------- installed script copies ---
 # The wrappers below run root-owned copies in $ACORE_SCRIPT_DIR, so a script

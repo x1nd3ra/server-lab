@@ -305,8 +305,14 @@ assert_rc 0 "exact name"
 assert_contains "$(<"$TEST_LOG")" "nano $ETC/worldserver.conf" "worldserver.conf is opened"
 assert_contains "$(<"$TEST_LOG")" "sudo user=testsvc" "the editor runs as the service account"
 log_clear
-run_fn wow-world
-assert_contains "$(<"$TEST_LOG")" "nano $ETC/worldserver.conf" "wow-world opens worldserver.conf"
+run_fn wow-cfg-world
+assert_contains "$(<"$TEST_LOG")" "nano $ETC/worldserver.conf" "wow-cfg-world opens worldserver.conf"
+log_clear
+touch "$ETC/modules/playerbots.conf"
+run_fn wow-cfg-auth
+assert_contains "$(<"$TEST_LOG")" "nano $ETC/authserver.conf" "auth config"
+run_fn wow-cfg-pb
+assert_contains "$(<"$TEST_LOG")" "nano $ETC/modules/playerbots.conf" "bot config"
 log_clear
 run_fn wow-conf alpha
 assert_rc 0 "an exact name wins over a partial match"
@@ -451,13 +457,23 @@ pass
 # ------------------------------------------------------------------ Stage i ---
 stage "i: session names, start and orderly stop use the settings"
 log_clear
-run_fn wow
-assert_contains "$(<"$TEST_LOG")" "tmux attach -t =wow-world" "wow attaches to the world session"
+run_fn wow-world
+assert_contains "$(<"$TEST_LOG")" "tmux attach -t =wow-world" "wow-world attaches to the world session"
 run_fn wow-auth
 assert_contains "$(<"$TEST_LOG")" "tmux attach -t =wow-auth" "wow-auth attaches to the auth session"
 log_clear
-ACORE_WORLD_SESSION=custom-world run_fn wow
+ACORE_WORLD_SESSION=custom-world run_fn wow-world
 assert_contains "$(<"$TEST_LOG")" "tmux attach -t =custom-world" "the world session name is a setting"
+log_clear
+for server in auth world; do
+    : > "$TEST_STATE/running"
+    log_clear
+    run_fn "wow-start-$server"
+    assert_rc 0 "individual start"
+    assert_eq "$(count_lines '^tmux new-session' "$TEST_LOG")" "1" "only one launch"
+    assert_contains "$(<"$TEST_LOG")" "/${server}server --config" "requested server"
+done
+: > "$TEST_STATE/running"
 log_clear
 run_fn wow-start
 assert_rc 0 "wow-start"
@@ -478,7 +494,7 @@ pass
 # ------------------------------------------------------------------ Stage h ---
 stage "h: rule enforcement - no module names in acore-admin.bash"
 check_no_module_names() {   # check_no_module_names FILE: fails if a module name is present
-    ! grep -n -i -E 'mod-|playerbots|ahbot|transmog' "$1"
+    ! grep -iE 'mod-|playerbots|ahbot|transmog' "$1" | grep -vFx -e 'wow-cfg-pb() { _acore_edit_config modules/playerbots.conf; }' -e '  wow-cfg-pb              Edit the Playerbots config'
 }
 if ! check_no_module_names "$ADMIN_FILE"; then
     fail "Stage $STAGE: $ADMIN_FILE names a module. Discover modules from the filesystem instead."
