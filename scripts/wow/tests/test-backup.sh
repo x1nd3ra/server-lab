@@ -44,7 +44,7 @@ cat > "$MOCK_BIN/mysql" <<'MOCK'
 if [[ "${1:-}" == --version ]]; then echo 'mysql mock 11.8'; exit 0; fi
 q=''
 for arg in "$@"; do [[ "$arg" == --execute=* ]] && q="${arg#--execute=}"; done
-if [[ "$q" =~ LIKE[[:space:]]\'([^\']+)\' ]]; then
+if [[ "$q" =~ SCHEMA_NAME=\'([^\']+)\' ]]; then
     db="${BASH_REMATCH[1]}"
     [[ "${TEST_MISSING_DB:-}" == "$db" ]] || printf '%s\n' "$db"
     exit 0
@@ -208,6 +208,13 @@ grep -Fq 'completion line' "$TEST_ROOT/truncated-dump.log" || fail 'Cut-short du
 assert_eq "$(count_completed)" "$before" 'Completed archive was published after a cut-short dump'
 assert_eq "$(find "$TEST_BACKUPS" -mindepth 1 -maxdepth 1 -type d -name '.staging_*' | wc -l | tr -d ' ')" 0 'Cut-short dump left a staging directory'
 pass 'A dump missing its completion line is rejected even though gzip and the exit status look fine.'
+
+for invalid in '' 'sys' 'a a' 'ok ../other' $'ok\nignored'; do
+    if run_backup --standard "WOW_STANDARD_DBS=$invalid" > "$TEST_ROOT/invalid-list.log" 2>&1; then
+        fail "Invalid database list was accepted: '$invalid'"
+    fi
+    assert_eq "$(count_completed)" "$before" 'Archive count changed on invalid scope'
+done
 
 printf '\n[12/12] Existing completed archives are preserved...\n'
 [[ -f "$STD/COMPLETE" && -f "$FULL/COMPLETE" ]] || fail 'A completed archive was removed'

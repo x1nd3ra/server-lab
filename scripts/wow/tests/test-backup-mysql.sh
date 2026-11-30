@@ -5,6 +5,7 @@
 
 set -Eeuo pipefail
 umask 077
+unset WOW_STANDARD_DBS WOW_FULL_DBS ACORE_SOURCE_DIR
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_SCRIPT="$(cd -- "$SCRIPT_DIR/.." && pwd)/wow-backup.sh"
@@ -86,6 +87,11 @@ cat > "$MOCK_BIN/mysql" <<'WRAPPER'
 set -Eeuo pipefail
 if [[ "${1:-}" == '--version' ]]; then
     exec "$WOW_TEST_REAL_MYSQL_BIN" "$@"
+fi
+if [[ ${WOW_TEST_INTERRUPT:-} == 1 && ${*: -1} == --default-character-set=utf8mb4 ]]; then
+    sed '/^USE `lab_auth`;/a CREATE TABLE partial_probe(n INT); SELECT SLEEP(45) /* fixture_interrupt */;' |
+        "$WOW_TEST_REAL_MYSQL_BIN" --no-defaults --no-login-paths --protocol=socket --socket="$WOW_TEST_MYSQL_SOCKET" --skip-password "$@"
+    exit $?
 fi
 exec "$WOW_TEST_REAL_MYSQL_BIN" --no-defaults --no-login-paths --protocol=socket --socket="$WOW_TEST_MYSQL_SOCKET" --skip-password "$@"
 WRAPPER
@@ -358,7 +364,7 @@ run_real_restore() {
 # because every restore adds a safety backup to the list.
 menu_position() {
     local n
-    n="$(ls -1 "$TEST_BACKUP_ROOT" | grep -E '^20[0-9]{2}-' | sort -r | grep -nFx "$(basename -- "$1")" | cut -d: -f1 || true)"
+    n="$(find "$TEST_BACKUP_ROOT" -maxdepth 1 -type d -name '20[0-9][0-9]-*' -printf '%f\n' | sort -r | grep -nFx "$(basename -- "$1")" | cut -d: -f1 || true)"
     [[ -n "$n" ]] || fail "Archive $1 not found in the backup list"
     printf '%s' "$n"
 }
@@ -397,6 +403,20 @@ check_archive() {
     fi
 }
 
+# Separate checkout ownership exercises Git provenance when root runs the backup.
+src="$TEST_ACORE/src"
+module="$src/modules/mod-fixture"
+mkdir -p "$module"
+chown -R mysql:mysql "$src"
+as_owner=(setpriv --reuid mysql --regid mysql --init-groups --reset-env git)
+for checkout in "$src" "$module"; do
+    "${as_owner[@]}" -C "$checkout" init -q
+    "${as_owner[@]}" -C "$checkout" -c user.name=fixture -c user.email=test@example.invalid \
+        commit -q --allow-empty -m "fixture ${checkout##*/}"
+done
+core_sha=$("${as_owner[@]}" -C "$src" rev-parse HEAD)
+module_sha=$("${as_owner[@]}" -C "$module" rev-parse HEAD)
+
 TOKEN="${TEST_ROOT##*.}"
 printf 'MySQL integration test workspace: %s\n' "$TEST_ROOT"
 printf 'MySQL client: %s\nMySQL dump: %s\nMySQL server: %s\n' "$("$MYSQL_BIN" --version 2>&1)" "$("$DUMP_BIN" --version 2>&1)" "$("$SERVER_BIN" --version 2>&1)"
@@ -416,6 +436,8 @@ mapfile -t standard_archives < <(find "$TEST_BACKUP_ROOT" -mindepth 1 -maxdepth 
 [[ "${#standard_archives[@]}" -eq 1 ]] || fail 'Expected exactly one Standard archive.'
 STANDARD_ARCHIVE="${standard_archives[0]}"
 check_archive "$STANDARD_ARCHIVE" standard
+grep -Fx "source.azerothcore.commit=$core_sha" "$STANDARD_ARCHIVE/manifest.txt"
+grep -Fx "source.module_mod-fixture.commit=$module_sha" "$STANDARD_ARCHIVE/manifest.txt"
 pass 'Standard used the real MySQL dump utility and produced valid compressed dumps and checksums.'
 
 printf '\n[3/9] Run actual Full backup...\n'
@@ -548,6 +570,74 @@ SAFETY_2="$(safety_archive_from_output)"
 [[ -n "$SAFETY_2" && -d "$SAFETY_2" && "$SAFETY_2" == *_full_* ]] \
     || show_restore_output_and_fail "Could not find the Full safety backup path in the output"
 pass 'The real wow-restore.sh restored Standard and Full archives on real MySQL, cancelled on a wrong phrase, kept World/Playerbots untouched on Standard, and its safety backups undid a restore.'
+
+# Optional compatibility drill using the previous revision's actual producer.
+if [[ -n ${WOW_TEST_LEGACY_BACKUP:-} ]]; then
+    legacy=$(PATH="$MOCK_BIN:$PATH" HOME="$TEST_HOME" ACORE_DIR="$TEST_ACORE" \
+        WOW_BACKUP_DIR="$TEST_BACKUP_ROOT" bash "$WOW_TEST_LEGACY_BACKUP" --standard | tail -n 1)
+    position=$(menu_position "${legacy#ARCHIVE_PATH=}")
+    run_real_restore "$position\nRESTORE STANDARD\n"
+    [[ $R_RC == 0 ]] || show_restore_output_and_fail 'Legacy format-1 restore failed'
+    pass 'Restored an archive written by the supplied legacy backup script.'
+fi
+
+export WOW_STANDARD_DBS=lab_auth WOW_FULL_DBS='lab_auth lab_world'
+db_query 'CREATE DATABASE lab_auth; CREATE TABLE lab_auth.state (n INT); INSERT INTO lab_auth.state VALUES (1);
+          CREATE DATABASE lab_world; CREATE TABLE lab_world.state (n INT); INSERT INTO lab_world.state VALUES (7);'
+for profile in standard full; do
+    result=$(PATH="$MOCK_BIN:$PATH" HOME="$TEST_HOME" ACORE_DIR="$TEST_ACORE" \
+        WOW_BACKUP_DIR="$TEST_BACKUP_ROOT" bash "$BACKUP_SCRIPT" "--$profile" | tail -n 1)
+    path=${result#ARCHIVE_PATH=}
+    [[ -f $path/lab_auth.sql.gz && ! -e $path/acore_auth.sql.gz ]]
+    if [[ $profile == standard ]]; then
+        custom=$path
+        [[ ! -e $path/lab_world.sql.gz ]]
+    else
+        [[ -f $path/lab_world.sql.gz ]]
+    fi
+    run_real_restore "$(menu_position "$path")\n" --check
+    [[ $R_RC == 0 ]] || show_restore_output_and_fail "Custom $profile verification failed"
+done
+db_query 'UPDATE lab_auth.state SET n=2;'
+position=$(menu_position "$custom")
+# Delay a real import after a committed write. A second connection kills only
+# the sleeping client for the fixture database in our private MySQL instance.
+
+(
+    for ((attempt=0; attempt<120; attempt++)); do
+        client=$(db_query "SELECT ID FROM information_schema.processlist WHERE DB='lab_auth' AND INFO LIKE 'SELECT SLEEP(45)%' LIMIT 1;")
+        if [[ $client =~ ^[0-9]+$ ]]; then db_query "KILL CONNECTION $client"; exit 0; fi
+        sleep 0.25
+    done
+    exit 1
+) &
+killer=$!
+WOW_TEST_INTERRUPT=1 run_real_restore "$position\nRESTORE STANDARD\n"
+wait "$killer" || fail 'Did not observe the interrupted MySQL import'
+[[ $R_OUT == *'  - lab_auth'* && $R_OUT != *'  - lab_world'* ]] ||
+    show_restore_output_and_fail 'Restore preview does not match the custom Standard scope'
+[[ $R_RC == 1 && $R_OUT == *'DO NOT START THE SERVER'* && $R_OUT != *'Restore finished'* ]] ||
+    show_restore_output_and_fail 'Interrupted import was not reported'
+[[ $(db_query 'SELECT COUNT(*) FROM lab_auth.partial_probe') == 0 ]]
+[[ $(db_query 'SELECT n FROM lab_world.state') == 7 ]]
+safety=$(safety_archive_from_output)
+[[ -f $safety/lab_auth.sql.gz && ! -e $safety/lab_world.sql.gz ]]
+run_real_restore "$(menu_position "$safety")\nRESTORE STANDARD\n"
+[[ $R_RC == 0 ]] || show_restore_output_and_fail 'Recovery from interrupted import failed'
+[[ $(db_query 'SELECT n FROM lab_auth.state') == 2 ]]
+[[ $(db_query 'SELECT n FROM lab_world.state') == 7 ]]
+pass 'Killed a live custom Standard import after a committed change, recovered the previous row from the reported safety archive and preserved the omitted database.'
+
+# The safety backup of a previously absent target contains an empty schema.
+db_query 'DROP DATABASE lab_auth'
+run_real_restore "$(menu_position "$custom")\nRESTORE STANDARD\n"
+[[ $R_RC == 0 ]] || show_restore_output_and_fail 'Could not restore missing target'
+safety=$(safety_archive_from_output)
+run_real_restore "$(menu_position "$safety")\nRESTORE STANDARD\n"
+[[ $R_RC == 0 ]] || show_restore_output_and_fail 'Could not restore legitimately empty safety copy'
+[[ $(db_query "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='lab_auth'") == 1 ]]
+[[ $(db_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='lab_auth'") == 0 ]]
+pass 'Recovered the empty safety copy of a target that had been absent.'
 
 cleanup_server
 TEST_PASSED=1

@@ -432,6 +432,10 @@ assert_contains "$out" "ARGS=--full" "wow-backup-full passes --full"
 run_fn wow-restore --check <<< ""
 assert_contains "$out" "RAN=wow-restore.sh" "wow-restore runs its script"
 assert_contains "$out" "ARGS=--check" "wow-restore passes its argument"
+log_clear
+WOW_STANDARD_DBS='lab_auth lab_chars' WOW_FULL_DBS='lab_auth lab_world' run_fn wow-restore --check <<< ""
+assert_contains "$(<"$TEST_LOG")" 'WOW_STANDARD_DBS=lab_auth lab_chars' 'custom Standard scope crosses sudo'
+assert_contains "$(<"$TEST_LOG")" 'WOW_FULL_DBS=lab_auth lab_world' 'custom Full scope crosses sudo'
 for cmd in wow-config-update wow-config-overwrite wow-config-revert; do
     log_clear
     run_fn "$cmd" <<< "typed answer"

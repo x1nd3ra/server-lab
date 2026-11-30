@@ -65,6 +65,11 @@ Exit status: 0 done / all archives OK, 1 error or a check failed,
 USAGE
 }
 
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/wow-archive-settings.sh" || die "Install wow-archive-settings.sh alongside $CMD_NAME."
+# Pin both lists for the child process that creates the safety backup.
+export WOW_STANDARD_DBS WOW_FULL_DBS
+
 MODE=restore
 case "${1:-}" in
     "") ;;
@@ -108,6 +113,7 @@ remove_empty_databases() {   # undo our own empty databases if the safety backup
     CREATED_EMPTY=()
 }
 
+# shellcheck disable=SC2329  # Invoked by the EXIT trap.
 cleanup() {
     local status=$?
     if [[ -n "$LOG_FILE" && -f "$LOG_FILE" ]]; then rm -f -- "$LOG_FILE"; fi
@@ -121,10 +127,11 @@ show_danger() {   # shown when the replacement stopped half-way
     if [[ -n "$SAFETY_PATH" ]]; then
         out "Your data from before the restore is in the safety backup:"
         out "  ${WHT}${SAFETY_PATH}${RST}"
-        out "To go back: run ${WHT}${CMD_NAME}${RST} and choose that backup (the newest one)."
+        out "To go back: run ${WHT}${CMD_NAME}${RST} and choose the backup at the path above."
     fi
 }
 
+# shellcheck disable=SC2329  # Invoked by the INT and TERM traps.
 on_interrupt() {
     local signal_name="$1" code=130
     trap - INT TERM
@@ -149,13 +156,6 @@ trap 'on_interrupt INT' INT
 trap 'on_interrupt TERM' TERM
 
 # ------------------------------------------------------------- archives ---
-dbs_for_type() {
-    case "$1" in
-        standard) printf '%s\n' acore_auth acore_characters ;;
-        full)     printf '%s\n' acore_auth acore_characters acore_world acore_playerbots ;;
-    esac
-}
-
 human_age() {   # seconds -> "14 hours old"
     local seconds="$1" n unit
     if (( seconds < 0 )); then printf 'dated in the future'; return; fi
@@ -244,12 +244,14 @@ verify_archive() {
     VERIFY_MANIFEST_HOST="$(awk -F= '$1 == "hostname" { print $2; exit }' "$dir/manifest.txt")"
     record 'manifest' 0 "type: $type"
 
-    mapfile -t expected < <(dbs_for_type "$type")
+    local names
+    names=$(archive_databases "$type") || { record 'database list' 1 'invalid settings'; return 1; }
+    mapfile -t expected <<< "$names"
     mapfile -t found < <(sed -n 's/^database=//p' "$dir/manifest.txt" | sort)
     if [[ "$(printf '%s\n' "${expected[@]}" | sort)" == "$(printf '%s\n' "${found[@]}")" ]]; then
         record 'database list' 0 "${expected[*]}"
     else
-        record 'database list' 1 "manifest lists: ${found[*]:-nothing}"
+        record 'database list' 1 "configured: ${expected[*]}; manifest lists: ${found[*]:-nothing}. Use the profile from when the backup was made."
     fi
 
     bad=''
@@ -454,12 +456,13 @@ if ! verify_archive "$ARCHIVE"; then
 fi
 TYPE="$VERIFY_TYPE"
 TYPE_UPPER="${TYPE^^}"
-mapfile -t DBS < <(dbs_for_type "$TYPE")
+names=$(archive_databases "$TYPE") || exit 1
+mapfile -t DBS <<< "$names"
 
 # 4. A database that does not exist right now (for example after an interrupted
 #    restore) is created empty after you confirm, so the safety backup can run.
 for db in "${DBS[@]}"; do
-    found_db="$(mysql -u root --batch --skip-column-names --execute="SHOW DATABASES LIKE '${db}';" </dev/null 2>/dev/null)" \
+    found_db="$(mysql -u root --batch --skip-column-names --execute="SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME='${db}';" </dev/null 2>/dev/null)" \
         || die_unchanged "Could not query MySQL while checking $db."
     if [[ "$found_db" != "$db" ]]; then MISSING_DBS+=("$db"); fi
 done
@@ -497,24 +500,14 @@ banner "!! WARNING: THIS DELETES YOUR CURRENT DATABASES !!"
 blank
 out "${RED}These databases will be DELETED and replaced by the backup:${RST}"
 for db in "${DBS[@]}"; do out "  ${WHT}- ${db}${RST}"; done
-out "${RED}Everything saved in them AFTER ${ARCHIVE_STAMP} WILL BE LOST:${RST}"
-if [[ "$TYPE" == standard ]]; then
-    out "${RED}new accounts, new characters, all character progress.${RST}"
-else
-    out "${RED}accounts and characters, plus changes made to the game world${RST}"
-    out "${RED}(custom items, SQL edits) and bot data.${RST}"
-fi
+out "${RED}Everything saved in them AFTER ${ARCHIVE_STAMP} WILL BE LOST.${RST}"
 if (( ${#MISSING_DBS[@]} > 0 )); then
     blank
     out "${YELB}Note:${RST} these databases do not exist right now: ${MISSING_DBS[*]}"
-    out "An empty copy is created first so the safety backup can run (removed again if that fails)."
+    out "The safety backup will contain an empty database for each missing name. Restoring that safety backup recreates it empty."
 fi
 blank
-if [[ "$TYPE" == standard ]]; then
-    out "${GRN}NOT touched:${RST}  acore_world, acore_playerbots, configuration files"
-else
-    out "${GRN}NOT touched:${RST}  configuration files"
-fi
+out "${GRN}NOT touched:${RST}  all other databases and configuration files"
 blank
 out "${WHT}WHAT WILL HAPPEN, IN THIS ORDER${RST}"
 out " ${YELB}1. SAFETY BACKUP${RST}"
@@ -573,11 +566,24 @@ if [[ ! -d "$SAFETY_PATH" || "$(dirname -- "$SAFETY_PATH")" != "$BACKUP_ROOT_REA
     die_unchanged "The reported safety backup is not where expected: $bad_path"
 fi
 VERIFY_SHOW=0
-if ! verify_archive "$SAFETY_PATH"; then
+if ! verify_archive "$SAFETY_PATH" || [[ $VERIFY_TYPE != "$TYPE" ]]; then
     remove_empty_databases
     die_unchanged "The safety backup was made but failed verification: $SAFETY_PATH"
 fi
 out "  ${GRN}Saved and verified:${RST} ${WHT}${SAFETY_PATH}${RST}"
+
+# A custom database (or a safety copy of a missing database) may have no
+# tables. Accept zero only if the schema exists and its dump defines no tables.
+empty_as_archived() {
+    local db=$1 schema
+    schema=$(mysql -u root --batch --skip-column-names \
+        --execute="SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME='$db';") || return 1
+    [[ $schema == "$db" ]] || return 1
+    gzip -dc -- "$ARCHIVE/$db.sql.gz" | awk '
+        /^CREATE TABLE / || /^-- (Table structure for table|Temporary view structure for view) / { tables=1 }
+        END { exit tables }
+    '
+}
 
 # 8. Step 2: replace each database. A dropped-then-failed import cannot be
 #    undone by this script; the safety backup is the way back.
@@ -594,11 +600,11 @@ for db in "${DBS[@]}"; do
         tables="$(mysql -u root --batch --skip-column-names \
             --execute="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${db}';" \
             </dev/null 2>/dev/null || true)"
-        if [[ "$tables" =~ ^[0-9]+$ ]] && (( tables >= 1 )); then
+        if [[ $tables =~ ^[1-9][0-9]*$ ]] || { [[ $tables == 0 ]] && empty_as_archived "$db"; }; then
             out "${GRN}done${RST} ${DIM}($tables tables, $(( $(date +%s) - started )) s)${RST}"
         else
             out "${RED}FAILED${RST}"
-            err "$db has no tables after the import."
+            err "Could not confirm the restored tables in $db."
             show_danger "${db} LOOKS EMPTY OR INCOMPLETE."
             exit 1
         fi
@@ -610,7 +616,7 @@ for db in "${DBS[@]}"; do
     fi
 done
 CURRENT_DB=""
-PHASE=done
+PHASE="done"
 
 blank
 out "${GRNB}Restore finished.${RST} ${#DBS[@]} database(s) were replaced from the ${ARCHIVE_STAMP} ${TYPE_UPPER} backup."

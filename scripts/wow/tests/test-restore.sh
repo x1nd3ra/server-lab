@@ -62,8 +62,8 @@ if [[ -z "$q" ]]; then            # an import: SQL arrives on stdin
 fi
 case "$q" in
     'SELECT 1') echo 1 ;;
-    SHOW\ DATABASES\ LIKE*)
-        [[ "$q" =~ LIKE[[:space:]]\'([^\']+)\' ]]; db="${BASH_REMATCH[1]}"
+    *"WHERE BINARY SCHEMA_NAME="*)
+        [[ "$q" =~ SCHEMA_NAME=\'([^\']+)\' ]]; db="${BASH_REMATCH[1]}"
         if [[ -d "$root/$db" ]]; then echo "$db"; fi ;;
     *"table_schema IN"*) echo "${TEST_DB_SIZE_BYTES:-1000000}" ;;
     *"COUNT(*) FROM information_schema.tables"*)
@@ -130,12 +130,13 @@ safety_path_from() {   # the safety backup's folder, taken from the "Saved and v
 
 idx_of() {   # position of an archive folder in the menu (newest first)
     local n
-    n="$(ls -1 "$1" | grep -E '^20[0-9]{2}-' | sort -r | grep -nFx "$2" | cut -d: -f1 || true)"
+    n="$(find "$1" -maxdepth 1 -type d -name '20[0-9][0-9]-*' -printf '%f\n' | sort -r | grep -nFx "$2" | cut -d: -f1 || true)"
     [[ -n "$n" ]] || fail "archive $2 not found in $1"
     printf '%s' "$n"
 }
 
 regen_checksums() {   # same recipe as wow-backup.sh
+    # shellcheck disable=SC2094  # find excludes the checksum file it writes.
     (cd -- "$1" && find . -type f ! -name checksums.sha256 ! -name COMPLETE -print0 | sort -z | xargs -0 sha256sum > checksums.sha256)
 }
 
@@ -247,6 +248,13 @@ assert_has "$OUT" 'safety backup failed' 'failure message'; assert_has "$OUT" 'N
 assert_unchanged "$snap" "$n_arch" 'safety backup failure'
 [[ -z "$(find "$TEST_BACKUPS" -maxdepth 1 -name '.staging_*')" ]] || fail 'a staging folder was left behind'
 pass 'If the safety backup cannot be made, no database is touched.'
+
+# A changed local profile cannot broaden a previously saved Standard archive.
+reset_live; snap="$(snapshot)"; n_arch="$(count_archives "$TEST_BACKUPS")"
+run_restore "$(idx_of "$TEST_BACKUPS" "$STD_NAME")\nRESTORE STANDARD\n" WOW_STANDARD_DBS='acore_auth acore_world'
+assert_eq "$RC" 1 'profile mismatch'
+assert_has "$OUT" 'Use the profile from when the backup was made.' 'scope mismatch guidance'
+assert_unchanged "$snap" "$n_arch" 'profile mismatch'
 
 stage 'A missing database is created empty for the safety backup (and removed again if that fails)'
 reset_live; snap="$(snapshot)"; n_arch="$(count_archives "$TEST_BACKUPS")"
@@ -378,7 +386,7 @@ if command -v script >/dev/null 2>&1; then
         printf '1\n' | env HOME="$TEST_HOME" WOW_BACKUP_DIR="$dir" PATH="$MOCK_BIN:$PATH" TEST_FAKEDB="$FAKEDB" "$@" \
             script -qec "bash '$RESTORE' --check" /dev/null 2>&1 || true
     }
-    on="$(colour_run TERM=xterm)"
+    on="$(colour_run TERM=xterm NO_COLOR=)"
     off="$(colour_run TERM=xterm NO_COLOR=1)"
     assert_has "$on" $'\e[' 'colour codes expected on a terminal'
     assert_has "$on" 'This backup is intact' 'message still readable with colours'

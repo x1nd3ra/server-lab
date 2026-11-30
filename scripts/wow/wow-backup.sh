@@ -12,12 +12,16 @@ fail() {
     exit 1
 }
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/wow-archive-settings.sh" || fail "Install wow-archive-settings.sh alongside $SCRIPT_NAME."
+
 usage() {
     cat <<USAGE
 Usage: $SCRIPT_NAME [--standard|--full]
 
-  --standard  Back up acore_auth and acore_characters (default)
-  --full      Back up all four AzerothCore databases
+  --standard  Back up: $WOW_STANDARD_DBS (default)
+  --full      Back up: $WOW_FULL_DBS
 USAGE
 }
 
@@ -46,11 +50,8 @@ ACORE_DIR="${ACORE_DIR:-$HOME/azerothcore-wotlk}"
 ETC_DIR="$ACORE_DIR/env/dist/etc"
 BACKUP_ROOT="${WOW_BACKUP_DIR:-$HOME/wow-backups}"
 
-if [[ "$BACKUP_TYPE" == "full" ]]; then
-    DATABASES=(acore_auth acore_characters acore_world acore_playerbots)
-else
-    DATABASES=(acore_auth acore_characters)
-fi
+names=$(archive_databases "$BACKUP_TYPE") || exit 1
+mapfile -t DATABASES <<< "$names"
 
 # Keep the prerequisites explicit. In particular, never fall back to a tool
 # that might silently produce a different or incomplete archive format.
@@ -86,7 +87,7 @@ check_server_stopped
 # Check that the requested databases exist and that local root authentication
 # works before creating an archive directory.
 for database in "${DATABASES[@]}"; do
-    found_database="$(mysql -u root --batch --skip-column-names --execute="SHOW DATABASES LIKE '${database}';")" \
+    found_database="$(mysql -u root --batch --skip-column-names --execute="SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME='${database}';")" \
         || fail "Could not query MySQL as root while checking $database. No backup was started."
     [[ "$found_database" == "$database" ]] || fail "Required database does not exist: $database. No backup was started."
 done
@@ -176,16 +177,24 @@ printf '  Configuration snapshot copied, secured and verified.\n\n'
 git_revision() {
     local label="$1"
     local directory="$2"
-    local commit dirty top_level resolved_directory
+    local owner commit dirty changes top_level resolved_directory
 
     resolved_directory="$(realpath -e -- "$directory" 2>/dev/null || true)"
-    top_level="$(git -C "$directory" rev-parse --show-toplevel 2>/dev/null || true)"
-    if [[ -n "$resolved_directory" && "$top_level" == "$resolved_directory" ]] && git -C "$directory" rev-parse --verify HEAD >/dev/null 2>&1; then
-        commit="$(git -C "$directory" rev-parse HEAD 2>/dev/null)"
-        if [[ -n "$(git -C "$directory" status --porcelain 2>/dev/null)" ]]; then
-            dirty='yes'
+    local -a git_cmd=(git)
+    # Git may consult checkout-local configuration. Inspect another user's
+    # checkout as its owner, without changing root's Git trust settings.
+    if (( EUID == 0 )) && [[ -d $directory && ! -O $directory ]]; then
+        owner=$(stat -c %U -- "$resolved_directory")
+        git_cmd=(setpriv --reuid "$owner" --regid "$(id -g "$owner")" --init-groups --reset-env git)
+    fi
+    top_level=$("${git_cmd[@]}" -C "$directory" rev-parse --show-toplevel 2>/dev/null) || top_level=
+    if [[ -n $resolved_directory && $top_level == "$resolved_directory" ]] &&
+        commit=$("${git_cmd[@]}" -C "$directory" rev-parse --verify HEAD 2>/dev/null); then
+        if changes=$("${git_cmd[@]}" -C "$directory" status --porcelain 2>/dev/null); then
+            dirty=no
+            [[ -z $changes ]] || dirty=yes
         else
-            dirty='no'
+            dirty=unknown
         fi
         printf 'source.%s.commit=%s\nsource.%s.dirty=%s\n' "$label" "$commit" "$label" "$dirty"
     else
@@ -206,10 +215,14 @@ git_revision() {
     for database in "${DATABASES[@]}"; do
         printf 'database=%s\n' "$database"
     done
-    git_revision azerothcore "$ACORE_DIR_REAL"
-    if [[ -d "$ACORE_DIR_REAL/modules" ]]; then
+    source_dir=${ACORE_SOURCE_DIR:-$ACORE_DIR_REAL/src}
+    if [[ -z ${ACORE_SOURCE_DIR:-} && ! -e $source_dir/.git && -e $ACORE_DIR_REAL/.git ]]; then
+        source_dir=$ACORE_DIR_REAL
+    fi
+    git_revision azerothcore "$source_dir"
+    if [[ -d "$source_dir/modules" ]]; then
         shopt -s nullglob
-        for module_directory in "$ACORE_DIR_REAL"/modules/*; do
+        for module_directory in "$source_dir"/modules/*; do
             [[ -d "$module_directory" ]] || continue
             module_name="${module_directory##*/}"
             git_revision "module_${module_name}" "$module_directory"

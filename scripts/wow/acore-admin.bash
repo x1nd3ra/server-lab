@@ -291,7 +291,10 @@ _acore_archive() {
     local script=$1
     shift
     _acore_require_script "$script" || return
-    sudo -H env ACORE_DIR="$ACORE_ROOT" WOW_BACKUP_DIR="$ACORE_BACKUP_DIR" \
+    local -a overrides=()
+    if [[ -v WOW_STANDARD_DBS ]]; then overrides+=("WOW_STANDARD_DBS=$WOW_STANDARD_DBS"); fi
+    if [[ -v WOW_FULL_DBS ]]; then overrides+=("WOW_FULL_DBS=$WOW_FULL_DBS"); fi
+    sudo -H env "${overrides[@]}" ACORE_DIR="$ACORE_ROOT" WOW_BACKUP_DIR="$ACORE_BACKUP_DIR" \
         bash "$ACORE_SCRIPT_DIR/$script" "$@"
 }
 

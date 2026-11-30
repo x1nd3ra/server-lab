@@ -11,7 +11,7 @@ Install the archive and configuration scripts from the reviewed checkout. A wrap
 ~~~bash
 sudo install -d -o root -g root -m 0755 /usr/local/lib/server-lab/wow
 sudo install -o root -g root -m 0644 \
-    ~/server-lab/scripts/wow/wow-{backup,restore,config-update,config-overwrite,config-revert}.sh \
+    ~/server-lab/scripts/wow/wow-{archive-settings,backup,restore,config-update,config-overwrite,config-revert}.sh \
     /usr/local/lib/server-lab/wow/
 ~~~
 
@@ -22,7 +22,7 @@ sudo install -o root -g root -m 0644 \
 - `wow-conf` lists the `.conf` files. `wow-conf NAME` opens one, by full or partial name. `wow-world` is `wow-conf worldserver`. This replaces `wow-pb`, `wow-ah` and `wow-tm`. The file no longer defines or removes those names. Delete the old aliases from `~/.bashrc`, or replace them with your own one-liners such as `wow-pb() { wow-conf playerbots; }`.
 - `wow-config-update` runs the interactive Config Merger as `azerothcore`, with a snapshot under `/var/lib/azerothcore/wow-config-update-backups`. The split source/runtime paths passed a disposable fixture test. The migrated command has yet to run on Debian.
 - `wow-config-overwrite` resets configs to templates. Review database connection and updater settings before restarting after a reset. `wow-config-revert` restores a selected reset or pre-revert snapshot. Both use `/var/lib/azerothcore/wow-config-overwrite-backups` and require stopped servers and typed confirmation. The nine-stage overwrite/revert harness passed with split paths on a disposable fixture.
-- `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths.
+- `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths. Set `WOW_STANDARD_DBS` and `WOW_FULL_DBS` to space-separated database names to override their defaults. Verification and restore require the selected profile to match the manifest. For an older archive, use its original list. Existing default format-1 archives need no conversion.
 
 The shortcut mock suite and the CMake rebuild fixture passed on disposable Debian. Run `bash scripts/wow/tests/test-start-stop-tmux.sh` on an idle disposable Linux machine with Bash, tmux and procps. It uses a private tmux socket and stand-in programs under the test account. Both launch layouts passed with Debian 13 tmux 3.5a. The maintainer’s earlier live check on 28 November 2026 covered the previous implementation. Client login on this revision remains to be checked.
 
@@ -112,6 +112,8 @@ Backup and restore against real MySQL (needs root):
 ~~~bash
 bash "$SERVER_LAB_DIR/scripts/wow/tests/test-backup-mysql.sh"
 ~~~
+
+The MySQL test also exercises custom database lists, checks the core and module commit IDs as root, and kills an active import after a committed change. It uses the reported safety archive to recover the prior data. Set `WOW_TEST_LEGACY_BACKUP` to a trusted copy of the earlier backup script to include a format-1 compatibility drill.
 
 The MySQL test:
 - starts a throwaway MySQL instance in `/var/tmp`, on a private Unix socket, with TCP networking and the MySQL X Plugin off where supported, and ignoring option files;
