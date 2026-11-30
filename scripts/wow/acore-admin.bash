@@ -20,7 +20,7 @@
 # Remove aliases from earlier versions of this file. An alias would hide the
 # function of the same name. Shortcuts the reader defines for themselves, such as
 # wow-pb, are not touched.
-unalias wow wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
+unalias wow wow-status wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
     wow-world wow-conf wow-config-update wow-config-overwrite \
     wow-config-revert wow-backup wow-backup-full wow-restore 2>/dev/null || true
 
@@ -31,6 +31,53 @@ _acore_tmux() {
 
 wow() { _acore_tmux attach -t "=$ACORE_WORLD_SESSION"; }
 wow-auth() { _acore_tmux attach -t "=$ACORE_AUTH_SESSION"; }
+
+# Read-only snapshot. ss reports the actual listening addresses, including custom ports.
+wow-status() {
+    local process session state pane listeners endpoints mysql_state markers newest age now
+    sudo -v || return
+    if ! listeners=$(sudo -u "$ACORE_USER" -H ss -H -ltnp); then
+        listeners=unknown
+    fi
+    for process in authserver worldserver; do
+        session=$ACORE_AUTH_SESSION
+        if [[ $process == worldserver ]]; then session=$ACORE_WORLD_SESSION; fi
+        if pgrep -u "$ACORE_USER" -x "$process" >/dev/null; then
+            state=running
+        elif [[ $? == 1 ]]; then
+            state=stopped
+        else
+            state=unknown
+        fi
+        if _acore_tmux has-session -t "=$session" 2>/dev/null; then pane=present; else pane=unavailable; fi
+        endpoints=unknown
+        if [[ $listeners != unknown ]]; then
+            endpoints=$(awk -v name="\"$process\"" 'index($0,name) { print $4 }' <<< "$listeners")
+        fi
+        endpoints=${endpoints:-none visible}
+        printf '%s: %s | tmux %s: %s | TCP listeners: %s\n' \
+            "$process" "$state" "$session" "$pane" "${endpoints//$'\n'/ }"
+    done
+    mysql_state=$(systemctl is-active mysql.service) || :
+    printf 'MySQL service: %s\n' "${mysql_state:-unknown}"
+    printf 'Filesystem space (server and backups):\n'
+    sudo df -h -- "$ACORE_ROOT" "$ACORE_BACKUP_DIR" || :
+    if ! markers=$(sudo find "$ACORE_BACKUP_DIR" -regextype posix-extended -mindepth 2 -maxdepth 2 \
+        -type f -regex '.*/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_(standard|full)_[A-Za-z0-9]+/COMPLETE' -printf '%T@\n'); then
+        printf 'Newest completed backup: unknown\n'
+    elif [[ -z $markers ]]; then
+        printf 'Newest completed backup: none\n'
+    else
+        newest=$(sort -nr <<< "$markers" | sed -n '1p')
+        now=$(date +%s)
+        age=$((now - ${newest%.*}))
+        if (( age < 0 )); then
+            printf 'Newest completed backup: timestamp is in the future\n'
+        else
+            printf 'Newest completed backup: %dd %dh %dm ago\n' "$((age/86400))" "$((age/3600%24))" "$((age/60%60))"
+        fi
+    fi
+}
 
 wow-start() {
     local runtime="$ACORE_ROOT/env/dist"

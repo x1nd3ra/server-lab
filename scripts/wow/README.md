@@ -15,6 +15,7 @@ sudo install -o root -g root -m 0644 \
     /usr/local/lib/server-lab/wow/
 ~~~
 
+- Run `wow-status` for a read-only snapshot of the server processes, tmux sessions, TCP listeners, MySQL service, free disk space and age of the newest completed backup. It may prompt for your sudo password. Backup age uses the completion marker’s modification time. Use `wow-restore --check` to verify archive contents.
 - `wow-start` submits auth first and world second, and checks that each process is visible in its tmux pane. Run `wow` to inspect world startup, then enter the realm with a client to confirm readiness.
 - `wow-stop` sends `server shutdown 20` to world, waits for it to exit, then sends Ctrl+C to auth. This works for a directly launched server and one running in the foreground of the first-start shell. If the shell stays open after shutdown, attach with `wow` or `wow-auth` and type `exit` at the shell prompt before a routine start.
 - `wow-build [JOBS]` is for rebuilds. It refuses until the first configure from the install chapter has created `build/CMakeCache.txt`. Then it runs CMake configure, build and install with both servers stopped. `wow-compile [JOBS]` does the same after a clean. JOBS defaults to `ACORE_BUILD_JOBS`.
