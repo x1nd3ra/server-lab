@@ -100,10 +100,16 @@ cat > "$TEST_BIN/tmux" <<'MOCK'
 printf 'tmux %s\n' "$*" >> "$TEST_LOG"
 case $1 in
     has-session) [[ -f $TEST_STATE/has-session ]]; exit ;;
+    new-session)
+        case $* in
+            *worldserver*) echo 'worldserver 4242' >> "$TEST_STATE/running" ;;
+            *authserver*) echo 'authserver 4343' >> "$TEST_STATE/running" ;;
+        esac
+        ;;
     list-panes)
         case $* in
-            *world*) printf '%%1 4242\n' ;;
-            *auth*) printf '%%2 4343\n' ;;
+            *world*) printf '%%1 4242 /dev/pts/1\n' ;;
+            *auth*) printf '%%2 4343 /dev/pts/2\n' ;;
         esac
         ;;
     send-keys)
@@ -114,6 +120,15 @@ case $1 in
         ;;
 esac
 exit 0
+MOCK
+
+cat > "$TEST_BIN/ps" <<'MOCK'
+#!/usr/bin/env bash
+case $2 in
+    4242) echo '100 4242 4242 pts/1' ;;
+    4343) echo '100 4343 4343 pts/2' ;;
+    *) exit 1 ;;
+esac
 MOCK
 
 cat > "$TEST_BIN/cmake" <<'MOCK'

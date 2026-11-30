@@ -34,7 +34,7 @@ wow-auth() { _acore_tmux attach -t "=$ACORE_AUTH_SESSION"; }
 
 wow-start() {
     local runtime="$ACORE_ROOT/env/dist"
-    local server session
+    local server session process
     sudo -v || return
 
     for server in auth world; do
@@ -42,19 +42,29 @@ wow-start() {
             auth) session=$ACORE_AUTH_SESSION ;;
             world) session=$ACORE_WORLD_SESSION ;;
         esac
+        process=${server}server
         if _acore_tmux has-session -t "=$session" 2>/dev/null; then
-            printf 'Session already exists: %s\n' "$session"
+            _acore_server_pane "$session" "$process" >/dev/null || return
+            printf 'Already running: %s in %s.\n' "$process" "$session"
             continue
         fi
-        if pgrep -x "${server}server" >/dev/null; then
-            printf '%s is already running outside the expected session.\n' "${server}server" >&2
+        if pgrep -x "$process" >/dev/null; then
+            printf '%s is already running outside the expected session. Inspect it with ps -C %s -o user,pid,tty,args.\n' \
+                "$process" "$process" >&2
             return 1
         fi
         _acore_tmux new-session -d -s "$session" -c "$runtime/bin" \
-            "$runtime/bin/${server}server" \
-            --config "$runtime/etc/${server}server.conf" || return
+            "$runtime/bin/$process" --config "$runtime/etc/$process.conf" || return
         printf 'Launch submitted: %s\n' "$session"
+        # A detached launch can succeed even when the program exits immediately.
+        sleep 1
+        if ! _acore_server_pane "$session" "$process" >/dev/null 2>&1; then
+            printf 'Could not confirm %s after launch. Check its startup log. For a visible error, run it in the first-start shell.\n' \
+                "$process" >&2
+            return 1
+        fi
     done
+    printf 'Realm readiness unchecked. Run wow to inspect startup, then verify a client can enter the realm.\n'
 }
 
 _acore_wait_for_stop() {
@@ -67,22 +77,29 @@ _acore_wait_for_stop() {
     return 1
 }
 
-# TRICK (kept): the world console reads commands from the terminal, so the
-# orderly stop types into the tmux pane. This finds the pane by matching the
-# server's process ID to the pane's process ID, so it never types into another
-# program. A simpler method needs the server's remote console or a service unit.
+# The console reads keystrokes. Only target a single pane whose foreground
+# process is the server itself or a server launched by the pane's shell.
 _acore_server_pane() {
-    local session=$1 process=$2 pane
-    pane=$(_acore_tmux list-panes -t "=$session" \
-        -F '#{pane_id} #{pane_pid}') || return
-    local pane_id pane_pid
-    read -r pane_id pane_pid <<< "$pane"
-    if [[ "$pane" == *$'\n'* ]] ||
-        ! pgrep -u "$ACORE_USER" -x "$process" | grep -Fxq "$pane_pid"; then
-        printf 'Cannot identify the server pane in %s.\n' "$session" >&2
-        return 1
+    local session=$1 process=$2 pane pid details
+    local pane_id pane_pid pane_tty parent group foreground tty
+    if pane=$(_acore_tmux list-panes -s -t "=$session" -F '#{pane_id} #{pane_pid} #{pane_tty}') &&
+        [[ -n $pane && $pane != *$'\n'* ]]; then
+        read -r pane_id pane_pid pane_tty <<< "$pane"
+        pid=$(pgrep -u "$ACORE_USER" -x "$process") || pid=
+        if [[ $pid =~ ^[0-9]+$ ]] &&
+            details=$(ps -p "$pid" -o ppid=,pgid=,tpgid=,tty=); then
+            read -r parent group foreground tty <<< "$details"
+            if [[ $pane_tty == "/dev/$tty" && $group == "$foreground" &&
+                ( $pid == "$pane_pid" || $parent == "$pane_pid" ) ]]; then
+                printf '%s\n' "$pane_id"
+                return 0
+            fi
+        fi
     fi
-    printf '%s\n' "$pane_id"
+    printf 'Cannot confirm %s in session %s. Inspect it with: sudo -u %q -H tmux attach -t %q\n' \
+        "$process" "$session" "$ACORE_USER" "=$session" >&2
+    printf 'If it is an idle first-start shell, type exit there before retrying wow-start.\n' >&2
+    return 1
 }
 
 wow-stop() {

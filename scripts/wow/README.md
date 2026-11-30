@@ -15,7 +15,8 @@ sudo install -o root -g root -m 0644 \
     /usr/local/lib/server-lab/wow/
 ~~~
 
-- `wow-start`, `wow-stop`, `wow` and `wow-auth` manage the service account's tmux sessions.
+- `wow-start` submits auth first and world second, and checks that each process is visible in its tmux pane. Run `wow` to inspect world startup, then enter the realm with a client to confirm readiness.
+- `wow-stop` sends `server shutdown 20` to world, waits for it to exit, then sends Ctrl+C to auth. This works for a directly launched server and one running in the foreground of the first-start shell. If the shell stays open after shutdown, attach with `wow` or `wow-auth` and type `exit` at the shell prompt before a routine start.
 - `wow-build [JOBS]` is for rebuilds. It refuses until the first configure from the install chapter has created `build/CMakeCache.txt`. Then it runs CMake configure, build and install with both servers stopped. `wow-compile [JOBS]` does the same after a clean. JOBS defaults to `ACORE_BUILD_JOBS`.
 - `wow-update` fetches and previews upstream changes for the core and every Git checkout under `modules/`. `wow-updatemods` previews the modules only. Use the migrated upgrade guide to apply reviewed commits.
 - `wow-conf` lists the `.conf` files. `wow-conf NAME` opens one, by full or partial name. `wow-world` is `wow-conf worldserver`. This replaces `wow-pb`, `wow-ah` and `wow-tm`. The file no longer defines or removes those names. Delete the old aliases from `~/.bashrc`, or replace them with your own one-liners such as `wow-pb() { wow-conf playerbots; }`.
@@ -23,7 +24,7 @@ sudo install -o root -g root -m 0644 \
 - `wow-config-overwrite` resets configs to templates. Review database connection and updater settings before restarting after a reset. `wow-config-revert` restores a selected reset or pre-revert snapshot. Both use `/var/lib/azerothcore/wow-config-overwrite-backups` and require stopped servers and typed confirmation. The nine-stage overwrite/revert harness passed with split paths on a disposable fixture.
 - `wow-backup`, `wow-backup-full` and `wow-restore` use the migrated archive paths.
 
-`tests/test-acore-admin.sh` covers the settings, update preview, `wow-conf`, build and the wrappers with mock commands in a sandbox. The changes to settings, module discovery, `wow-conf`, build and wrappers have not run on Debian yet. The inline host commands were exercised on Debian. The packaged file passed Bash syntax and a mocked orderly shutdown check. The maintainer sourced the packaged file on Debian on 28 November 2026, started both servers as `azerothcore`, and verified that an orderly `wow-stop` left neither process running.
+The shortcut mock suite and the CMake rebuild fixture passed on disposable Debian. Run `bash scripts/wow/tests/test-start-stop-tmux.sh` on an idle disposable Linux machine with Bash, tmux and procps. It uses a private tmux socket and stand-in programs under the test account. Both launch layouts passed with Debian 13 tmux 3.5a. The maintainer’s earlier live check on 28 November 2026 covered the previous implementation. Client login on this revision remains to be checked.
 
 ## Scripts and test status
 
