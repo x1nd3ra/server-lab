@@ -151,14 +151,18 @@ _acore_build() {
 }
 
 wow-build() {
-    (( $# <= 1 )) && [[ ${1-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
-        { _acore_build_usage wow-build; return 1; }
+    if (( $# > 1 )) || [[ ! ${1-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]]; then
+        _acore_build_usage wow-build
+        return 1
+    fi
     _acore_build "${1-$ACORE_BUILD_JOBS}"
 }
 
 wow-compile() {
-    (( $# <= 1 )) && [[ ${1-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
-        { _acore_build_usage wow-compile; return 1; }
+    if (( $# > 1 )) || [[ ! ${1-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]]; then
+        _acore_build_usage wow-compile
+        return 1
+    fi
     _acore_build "${1-$ACORE_BUILD_JOBS}" --clean-first
 }
 

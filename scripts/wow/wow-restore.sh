@@ -113,7 +113,7 @@ remove_empty_databases() {   # undo our own empty databases if the safety backup
     CREATED_EMPTY=()
 }
 
-# shellcheck disable=SC2329  # Invoked by the EXIT trap.
+# shellcheck disable=SC2317,SC2329  # Invoked by the EXIT trap.
 cleanup() {
     local status=$?
     if [[ -n "$LOG_FILE" && -f "$LOG_FILE" ]]; then rm -f -- "$LOG_FILE"; fi
@@ -131,7 +131,7 @@ show_danger() {   # shown when the replacement stopped half-way
     fi
 }
 
-# shellcheck disable=SC2329  # Invoked by the INT and TERM traps.
+# shellcheck disable=SC2317,SC2329  # Invoked by the INT and TERM traps.
 on_interrupt() {
     local signal_name="$1" code=130
     trap - INT TERM

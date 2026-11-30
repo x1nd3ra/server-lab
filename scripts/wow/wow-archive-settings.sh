@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the installed backup and restore scripts. Each list is space-separated.
 # An explicitly empty setting is an error. Defaults describe existing format-1 archives.
 : "${WOW_STANDARD_DBS=acore_auth acore_characters}"

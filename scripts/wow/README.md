@@ -89,6 +89,13 @@ bash "$SERVER_LAB_DIR/scripts/wow/wow-start.sh"
 
 ## Running the tests
 
+From the repository root, run ShellCheck on all tracked Bash files. The `-x`
+option follows sourced helpers.
+
+~~~bash
+git ls-files -z -- '*.sh' '*.bash' | xargs -0 shellcheck -x
+~~~
+
 Config scripts. The test builds a disposable fake AzerothCore tree under `/tmp` and leaves it in place for inspection. It does not read or change the real `~/azerothcore-wotlk` configuration. Its process-running branch uses a `pgrep` stub; the real `pgrep -a -x` check was confirmed separately on 4 November 2026 with both servers running.
 
 ~~~bash
@@ -101,7 +108,9 @@ Backup script with mock `pgrep`, `mysql` and `mysqldump` (builds a fake AzerothC
 bash "$SERVER_LAB_DIR/scripts/wow/tests/test-backup.sh"
 ~~~
 
-Restore script with a mock database (no MySQL needed):
+Restore script with a mock database (no MySQL needed). The suite checks Standard
+and Full scope, cancellation, interrupted imports, recovery from the safety backup,
+and rejection of damaged archives.
 
 ~~~bash
 bash "$SERVER_LAB_DIR/scripts/wow/tests/test-restore.sh"
