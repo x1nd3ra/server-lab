@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# STATUS: MOCK-TESTED in a sandbox. Not yet run on Debian.
 # Tests acore-admin.bash with mock sudo, pgrep, tmux, cmake and nano, and real
 # Git using local bare repositories. It never starts a server, builds anything,
 # touches MySQL or reads the real /opt/azerothcore. The workspace is removed on
@@ -159,9 +158,9 @@ flags=$(env -i PATH="$PATH" HOME="$HOME" bash -c "source '$ADMIN_FILE'; printf '
 assert_not_contains "$flags" "e" "sourcing must not turn on errexit"
 assert_not_contains "$flags" "u" "sourcing must not turn on nounset"
 kept=$(env -i PATH="$PATH" HOME="$HOME" bash -c \
-    "shopt -s expand_aliases; wow-pb() { :; }; alias wow-ah=true; source '$ADMIN_FILE'; \
-     declare -F wow-pb >/dev/null && printf 'function-kept '; alias wow-ah >/dev/null 2>&1 && printf 'alias-kept'; true")
-assert_eq "$kept" "function-kept alias-kept" "the reader's own shortcuts survive sourcing"
+    "shopt -s expand_aliases; wow-pb() { :; }; alias wow-ah=true; alias wow-tm=false; source '$ADMIN_FILE'; \
+     declare -F wow-pb >/dev/null && printf 'function-kept '; alias wow-ah >/dev/null 2>&1 && printf 'alias-kept '; alias wow-tm >/dev/null && printf 'tm-kept'; true")
+assert_eq "$kept" "function-kept alias-kept tm-kept" "the reader's own shortcuts survive sourcing"
 stale=$(env -i PATH="$PATH" HOME="$HOME" bash -c \
     "shopt -s expand_aliases; alias wow-start=true; source '$ADMIN_FILE'; \
      alias wow-start >/dev/null 2>&1 && printf 'alias-left'; type -t wow-start")
@@ -246,6 +245,23 @@ assert_contains "$out" "ERROR: no upstream branch is set" "missing upstream is r
 git -C "$ACORE_ROOT/src/modules/mod-beta" checkout -q main
 run_fn wow-update
 assert_rc 0 "back to a clean state"
+# Real repositories for discovery and fetch. Inject a read failure in just one.
+export TEST_REAL_GIT
+TEST_REAL_GIT=$(command -v git)
+cat > "$TEST_BIN/git" <<'MOCK'
+#!/usr/bin/env bash
+if [[ $2 == modules/mod-alpha && $3 == "$TEST_GIT_FAIL" ]]; then exit 1; fi
+exec "$TEST_REAL_GIT" "$@"
+MOCK
+chmod +x "$TEST_BIN/git"
+for subcommand in status log; do
+    TEST_GIT_FAIL=$subcommand run_fn wow-update
+    assert_rc 1 "$subcommand failure propagates"
+    assert_contains "$out" "ERROR: git $subcommand failed." "failed command is named"
+    assert_contains "$out" "== mod-beta" "later modules are still checked"
+    assert_eq "$(grep -c 'Up to date' <<< "$out")" "2" "only successful checks claim up to date"
+done
+rm "$TEST_BIN/git"
 pass
 
 # ------------------------------------------------------------------ Stage e ---
@@ -327,6 +343,12 @@ assert_not_contains "$(<"$TEST_LOG")" "--clean-first" "wow-build never cleans"
 log_clear
 ACORE_BUILD_JOBS=5 run_fn wow-build
 assert_contains "$(<"$TEST_LOG")" "--parallel 5" "the ACORE_BUILD_JOBS setting is the default"
+for cmd in wow-build wow-compile; do
+    log_clear
+    run_fn "$cmd" ""
+    assert_rc 1 "$cmd rejects an explicitly empty job count"
+    assert_eq "$(count_lines "^cmake " "$TEST_LOG")" "0" "no build for empty job count"
+done
 for bad in 0 abc -1 1.5 "1 2"; do
     log_clear
     # shellcheck disable=SC2086

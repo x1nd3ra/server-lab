@@ -1,8 +1,6 @@
 # Source from the Debian administrator's interactive Bash configuration.
-# STATUS: Mock-tested in a sandbox (tests/test-acore-admin.sh). Not yet run on
-# Debian since the settings block, module discovery, wow-conf, wow-build JOBS and
-# installed-config-script changes. wow-start and wow-stop kept their earlier
-# verified logic; only literals were replaced by the settings below.
+# Tested on disposable Debian with mocked service commands, local Git repositories
+# and a small real CMake project. Full realm and service-account checks are pending.
 #
 # RULES FOR THIS FILE
 #   * No module names. Modules are discovered from the filesystem.
@@ -136,15 +134,15 @@ _acore_build() {
 }
 
 wow-build() {
-    (( $# <= 1 )) && [[ ${1:-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
+    (( $# <= 1 )) && [[ ${1-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
         { _acore_build_usage wow-build; return 1; }
-    _acore_build "${1:-$ACORE_BUILD_JOBS}"
+    _acore_build "${1-$ACORE_BUILD_JOBS}"
 }
 
 wow-compile() {
-    (( $# <= 1 )) && [[ ${1:-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
+    (( $# <= 1 )) && [[ ${1-$ACORE_BUILD_JOBS} =~ ^[1-9][0-9]*$ ]] ||
         { _acore_build_usage wow-compile; return 1; }
-    _acore_build "${1:-$ACORE_BUILD_JOBS}" --clean-first
+    _acore_build "${1-$ACORE_BUILD_JOBS}" --clean-first
 }
 
 # ----------------------------------------------------------------- update ---
@@ -181,13 +179,21 @@ for repo in "${repos[@]}"; do
         failed=1
         continue
     fi
-    git -C "$repo" status --short --branch
+    if ! git -C "$repo" status --short --branch; then
+        printf 'ERROR: git status failed.\n'
+        failed=1
+        continue
+    fi
     if ! git -C "$repo" rev-parse --verify --quiet '@{upstream}' >/dev/null; then
         printf 'ERROR: no upstream branch is set, so there is nothing to compare.\n'
         failed=1
         continue
     fi
-    incoming=$(git -C "$repo" log -5 --oneline 'HEAD..@{upstream}')
+    if ! incoming=$(git -C "$repo" log -5 --oneline 'HEAD..@{upstream}'); then
+        printf 'ERROR: git log failed.\n'
+        failed=1
+        continue
+    fi
     if [[ -z $incoming ]]; then
         printf 'Up to date.\n'
     else
