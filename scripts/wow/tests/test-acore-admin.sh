@@ -306,6 +306,14 @@ SRC="$ACORE_ROOT/src"; BUILD="$ACORE_ROOT/build"
 : > "$TEST_STATE/running"
 log_clear
 run_fn wow-build
+assert_rc 1 "refuses when no configured build exists"
+assert_contains "$out" "No configured build found" "first-build refusal message"
+assert_eq "$(count_lines "^cmake " "$TEST_LOG")" "0" "nothing runs without a configured build"
+run_fn wow-compile
+assert_rc 1 "wow-compile also refuses without a configured build"
+: > "$BUILD/CMakeCache.txt"
+log_clear
+run_fn wow-build
 assert_rc 0 "default build"
 cm=$(grep '^cmake ' "$TEST_LOG")
 assert_eq "$cm" "cmake -S $SRC -B $BUILD

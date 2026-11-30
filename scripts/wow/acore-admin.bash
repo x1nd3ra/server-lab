@@ -113,13 +113,21 @@ _acore_build_usage() {
 }
 
 # _acore_build JOBS [EXTRA_BUILD_OPTION...]
-# Configure again (keeps cached options, so added or removed module folders are
-# picked up), build, then install. Each step runs only if the previous one passed.
+# For rebuilds only. The first configure needs options (install folder, compiler,
+# modules) that live in the install chapter, so this refuses until a configured
+# build folder exists. Then it configures again (keeps cached options, so added or
+# removed module folders are picked up), builds, and installs. Each step runs only
+# if the previous one passed.
 _acore_build() {
     local jobs=$1
     shift
     if pgrep -x authserver >/dev/null || pgrep -x worldserver >/dev/null; then
         printf 'Stop AzerothCore before rebuilding and installing.\n' >&2
+        return 1
+    fi
+    if ! sudo -u "$ACORE_USER" -H test -f "$ACORE_ROOT/build/CMakeCache.txt"; then
+        printf 'No configured build found in %s/build.\n' "$ACORE_ROOT" >&2
+        printf 'Run the first configure and build from the install chapter. Use this command for rebuilds.\n' >&2
         return 1
     fi
     sudo -u "$ACORE_USER" -H cmake -S "$ACORE_ROOT/src" -B "$ACORE_ROOT/build" &&
