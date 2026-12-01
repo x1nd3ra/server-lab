@@ -35,3 +35,16 @@ script -qec 'source "$WOW_SCRIPTS/acore-admin.bash"
 grep -Fxq '100% complete' "$WOW_OUTPUT"
 grep -Fq $'\033[92m100% complete\033[0m' "$tmp/tty"
 printf 'Terminal colour, redirection and exit status checks passed.\n'
+
+# Compare visible help and alignment with the command reference.
+sed -n '/^```text$/,/^```$/p' "$WOW_SCRIPTS/README.md" | sed '1d;$d' > "$tmp/help"
+script -qec 'source "$WOW_SCRIPTS/acore-admin.bash"
+    wow-help > "$WOW_OUTPUT"
+    wow-help' /dev/null </dev/null > "$tmp/tty"
+cmp "$tmp/help" "$WOW_OUTPUT"
+grep -Fq $'\033[1;96mDaily\033[0m' "$tmp/tty"
+grep -Fq $'\033[1;97m  wow-help\033[0m                Show this reference' "$tmp/tty"
+sed -E $'s/\033\\[[0-9;]*m//g; s/\r$//' "$tmp/tty" | cmp "$tmp/help" -
+script -qec 'source "$WOW_SCRIPTS/acore-admin.bash"; NO_COLOR=1 wow-help' /dev/null </dev/null |
+    tr -d '\r' | cmp "$tmp/help" -
+printf 'Help colours and plain-text alignment checks passed.\n'

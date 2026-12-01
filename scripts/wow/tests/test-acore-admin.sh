@@ -620,7 +620,7 @@ pass
 # ------------------------------------------------------------------ Stage h ---
 stage "h: rule enforcement - no module names in acore-admin.bash"
 check_no_module_names() {   # check_no_module_names FILE: fails if a module name is present
-    ! grep -iE 'mod-|playerbots|ahbot|transmog' "$1" | grep -vFx -e 'wow-cfg-pb() { _acore_edit_config modules/playerbots.conf; }' -e '  wow-cfg-pb              Edit the Playerbots config'
+    ! grep -iE 'mod-|playerbots|ahbot|transmog' "$1" | grep -vFx -e 'wow-cfg-pb() { _acore_edit_config modules/playerbots.conf; }' -e "    printf '              %s\\n' 'Edit the Playerbots config'"
 }
 if ! check_no_module_names "$ADMIN_FILE"; then
     fail "Stage $STAGE: $ADMIN_FILE names a module. Discover modules from the filesystem instead."

@@ -66,7 +66,12 @@ wow-status() {
             "$session" "$pane" "${endpoints//$'\n'/ }"
     done
     mysql_state=$(systemctl is-active mysql.service) || :
-    printf 'MySQL service: %s\n' "${mysql_state:-unknown}"
+    case $mysql_state in
+        active) state_style=success ;;
+        failed) state_style=error ;;
+        *) state_style=warning ;;
+    esac
+    ui_printf "$state_style" 'MySQL service: %s\n' "${mysql_state:-unknown}"
     ui_printf heading 'Filesystem space (server and backups):\n'
     sudo df -h -- "$ACORE_ROOT" "$ACORE_BACKUP_DIR" || :
     if ! markers=$(sudo find "$ACORE_BACKUP_DIR" -regextype posix-extended -mindepth 2 -maxdepth 2 \
@@ -81,45 +86,65 @@ wow-status() {
         if (( age < 0 )); then
             ui_printf warning 'Newest completed backup: timestamp is in the future\n'
         else
-            printf 'Newest completed backup: %dd %dh %dm ago\n' "$((age/86400))" "$((age/3600%24))" "$((age/60%60))"
+            ui_printf success 'Newest completed backup: %dd %dh %dm ago\n' "$((age/86400))" "$((age/3600%24))" "$((age/60%60))"
         fi
     fi
 }
 
 wow-help() {
-    cat <<'HELP'
-Daily
-  wow-help                Show this reference
-  wow-status              Show processes, sessions, ports, MySQL, disk and backup age
-  wow-start               Start auth, then world
-  wow-start-auth          Start auth only
-  wow-start-world         Start world only
-  wow-stop                Shut down world, then auth
-  wow-auth / wow-world    Attach to the corresponding console (detach: Ctrl+b, then d)
-
-Configuration
-  wow-cfg-auth            Edit authserver.conf
-  wow-cfg-world           Edit worldserver.conf
-  wow-cfg-pb              Edit the Playerbots config
-  wow-conf [NAME]         List configs, or open one by name
-  wow-config-update       Merge new template options interactively
-  wow-config-overwrite    Reset configs to templates after confirmation
-  wow-config-revert       Restore a selected reset or pre-revert snapshot
-
-Backups
-  wow-backup              Back up the Standard database list and configs
-  wow-backup-full         Back up the Full database list and configs
-  wow-restore --check     Verify archive contents
-  wow-restore             Select an archive to restore its databases
-
-Updates and builds
-  wow-update              Fetch and preview core and module changes
-  wow-updatemods          Fetch and preview module changes
-  wow-update-pull core | modules | module NAME
-                          Fast-forward the selected source checkout(s)
-  wow-build [JOBS]        Reconfigure, rebuild and install
-  wow-compile [JOBS]      Reconfigure, clean-build and install
-HELP
+    ui_printf heading '%s\n' 'Daily'
+    ui_printf emphasis '  %s' 'wow-help'
+    printf '                %s\n' 'Show this reference'
+    ui_printf emphasis '  %s' 'wow-status'
+    printf '              %s\n' 'Show processes, sessions, ports, MySQL, disk and backup age'
+    ui_printf emphasis '  %s' 'wow-start'
+    printf '               %s\n' 'Start auth, then world'
+    ui_printf emphasis '  %s' 'wow-start-auth'
+    printf '          %s\n' 'Start auth only'
+    ui_printf emphasis '  %s' 'wow-start-world'
+    printf '         %s\n' 'Start world only'
+    ui_printf emphasis '  %s' 'wow-stop'
+    printf '                %s\n' 'Shut down world, then auth'
+    ui_printf emphasis '  %s' 'wow-auth / wow-world'
+    printf '    %s\n' 'Attach to the corresponding console (detach: Ctrl+b, then d)'
+    printf '%s\n' ''
+    ui_printf heading '%s\n' 'Configuration'
+    ui_printf emphasis '  %s' 'wow-cfg-auth'
+    printf '            %s\n' 'Edit authserver.conf'
+    ui_printf emphasis '  %s' 'wow-cfg-world'
+    printf '           %s\n' 'Edit worldserver.conf'
+    ui_printf emphasis '  %s' 'wow-cfg-pb'
+    printf '              %s\n' 'Edit the Playerbots config'
+    ui_printf emphasis '  %s' 'wow-conf [NAME]'
+    printf '         %s\n' 'List configs, or open one by name'
+    ui_printf emphasis '  %s' 'wow-config-update'
+    printf '       %s\n' 'Merge new template options interactively'
+    ui_printf emphasis '  %s' 'wow-config-overwrite'
+    printf '    %s\n' 'Reset configs to templates after confirmation'
+    ui_printf emphasis '  %s' 'wow-config-revert'
+    printf '       %s\n' 'Restore a selected reset or pre-revert snapshot'
+    printf '%s\n' ''
+    ui_printf heading '%s\n' 'Backups'
+    ui_printf emphasis '  %s' 'wow-backup'
+    printf '              %s\n' 'Back up the Standard database list and configs'
+    ui_printf emphasis '  %s' 'wow-backup-full'
+    printf '         %s\n' 'Back up the Full database list and configs'
+    ui_printf emphasis '  %s' 'wow-restore --check'
+    printf '     %s\n' 'Verify archive contents'
+    ui_printf emphasis '  %s' 'wow-restore'
+    printf '             %s\n' 'Select an archive to restore its databases'
+    printf '%s\n' ''
+    ui_printf heading '%s\n' 'Updates and builds'
+    ui_printf emphasis '  %s' 'wow-update'
+    printf '              %s\n' 'Fetch and preview core and module changes'
+    ui_printf emphasis '  %s' 'wow-updatemods'
+    printf '          %s\n' 'Fetch and preview module changes'
+    ui_printf emphasis '%s\n' '  wow-update-pull core | modules | module NAME'
+    printf '%s\n' '                          Fast-forward the selected source checkout(s)'
+    ui_printf emphasis '  %s' 'wow-build [JOBS]'
+    printf '        %s\n' 'Reconfigure, rebuild and install'
+    ui_printf emphasis '  %s' 'wow-compile [JOBS]'
+    printf '      %s\n' 'Reconfigure, clean-build and install'
 }
 
 wow-start() { _acore_start auth world; }
