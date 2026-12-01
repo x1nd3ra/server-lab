@@ -22,7 +22,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/bash/ui.sh" || return 1
 
 # Clear managed aliases so Bash resolves each shortcut to its function.
 unset -f wow 2>/dev/null || true
-unalias wow wow-help wow-cfg-auth wow-cfg-world wow-cfg-pb wow-start-auth wow-start-world wow-status wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
+unalias wow wow-help wow-cfg-auth wow-cfg-world wow-cfg-pb wow-start-auth wow-start-world wow-status wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods wow-update-pull \
     wow-world wow-conf wow-config-update wow-config-overwrite \
     wow-config-revert wow-backup wow-backup-full wow-restore 2>/dev/null || true
 
@@ -115,6 +115,8 @@ Backups
 Updates and builds
   wow-update              Fetch and preview core and module changes
   wow-updatemods          Fetch and preview module changes
+  wow-update-pull core | modules | module NAME
+                          Fast-forward the selected source checkout(s)
   wow-build [JOBS]        Reconfigure, rebuild and install
   wow-compile [JOBS]      Reconfigure, clean-build and install
 HELP
@@ -270,12 +272,9 @@ wow-compile() {
 }
 
 # ----------------------------------------------------------------- update ---
-# Preview only. Finds the core checkout and every module folder that is a Git
-# checkout. A folder that is not a checkout is skipped. One failing repository
-# does not stop the others; the exit status is 1 if any failed.
-# The inline script runs as the service account because it owns the checkouts.
-_acore_update_preview() {
-    local scope=$1
+# Run Git as the service account that owns the checkouts.
+_acore_update() {
+    local action=$1 scope=$2 module=${3:-}
     local heading='' error='' warning='' success='' reset=''
     if ui_enabled; then
         heading=$(ui_code heading)
@@ -284,26 +283,82 @@ _acore_update_preview() {
         success=$(ui_code success)
         reset=$(ui_code reset)
     fi
-    sudo -u "$ACORE_USER" -H bash -s -- "$ACORE_ROOT/src" "$scope" "$heading" "$error" "$warning" "$success" "$reset" <<'CHECK'
+    sudo -u "$ACORE_USER" -H bash -s -- "$ACORE_ROOT/src" "$scope" "$heading" "$error" "$warning" "$success" "$reset" "$action" "$module" <<'CHECK'
 cd "$1" || exit 1
 scope=$2
 heading=$3 error=$4 warning=$5 success=$6 reset=$7
+action=$8 module=$9
 failed=0
+updated=0
 repos=()
-[[ $scope == all ]] && repos+=(.)
-for dir in modules/*/; do
-    [[ -d $dir ]] && repos+=("${dir%/}")
-done
+if [[ $scope == core || $scope == all ]]; then repos+=(.); fi
+if [[ $scope != core ]]; then
+    for dir in modules/*/; do
+        [[ -d $dir ]] || continue
+        repo=${dir%/}
+        if [[ $scope != module || ${repo##*/} == "$module" ]]; then repos+=("$repo"); fi
+    done
+fi
+if [[ $scope == module && ${#repos[@]} == 0 ]]; then
+    printf '%sERROR: module folder not found: %s%s\n' "$error" "$module" "$reset"
+    exit 1
+fi
+
+# Fetch the configured upstream branch explicitly so a deleted remote branch
+# fails here instead of merging a stale remote-tracking ref.
+pull_repo() {
+    local repo=$1 git_dir operation changes branch remote ref before target
+    git_dir=$(git -C "$repo" rev-parse --absolute-git-dir) || return 1
+    for operation in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply sequencer BISECT_START; do
+        if [[ -e $git_dir/$operation ]]; then
+            printf 'An unfinished Git operation needs attention.\n' >&2
+            return 1
+        fi
+    done
+    changes=$(git -C "$repo" status --porcelain --untracked-files=all --ignore-submodules=none) || return 1
+    if [[ -n $changes ]]; then
+        printf 'Local changes or untracked files need attention:\n%s\n' "$changes" >&2
+        return 1
+    fi
+    if ! branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD) ||
+        ! remote=$(git -C "$repo" config --get "branch.$branch.remote") ||
+        ! ref=$(git -C "$repo" config --get "branch.$branch.merge"); then
+        printf 'Select a local branch with a configured upstream.\n' >&2
+        return 1
+    fi
+    before=$(git -C "$repo" rev-parse HEAD) || return 1
+    git -C "$repo" fetch --quiet --no-recurse-submodules -- "$remote" "$ref" || return 1
+    target=$(git -C "$repo" rev-parse --verify 'FETCH_HEAD^{commit}') || return 1
+    if [[ $before == "$target" ]]; then
+        printf '%sUp to date.%s\n' "$success" "$reset"
+        return 0
+    fi
+    if ! git -C "$repo" merge-base --is-ancestor "$before" "$target"; then
+        printf 'The upstream does not contain the local HEAD. Inspect local commits before updating.\n' >&2
+        return 1
+    fi
+    git -C "$repo" -c submodule.recurse=false merge --ff-only --no-autostash --no-overwrite-ignore --no-squash "$target" || return 1
+    updated=$((updated + 1))
+    printf '%sUpdated %s to %.12s.%s\n' "$success" "$name" "$target" "$reset"
+}
+
 for repo in "${repos[@]}"; do
     name=${repo##*/}
     [[ $repo == . ]] && name=core
     printf '\n%s== %s%s\n' "$heading" "$name" "$reset"
     if [[ ! -e $repo/.git ]]; then
-        if [[ $repo == . ]]; then
+        if [[ $repo == . || $scope == module ]]; then
             printf '%sERROR: not a Git checkout.%s\n' "$error" "$reset"
             failed=1
         else
             printf '%sSkipped: not a Git checkout.%s\n' "$warning" "$reset"
+        fi
+        continue
+    fi
+    if [[ $action == pull ]]; then
+        if ! pull_repo "$repo"; then
+            printf '%sERROR: update failed for %s.%s\n' "$error" "$name" "$reset"
+            failed=1
         fi
         continue
     fi
@@ -333,12 +388,32 @@ for repo in "${repos[@]}"; do
         printf 'Incoming commits (newest 5):\n%s\n' "$incoming"
     fi
 done
+if [[ $action == pull ]]; then
+    if (( failed )); then
+        printf '%sUpdate incomplete. Repositories advanced: %d. See failures above.%s\n' "$error" "$updated" "$reset"
+    else
+        printf 'Repositories advanced: %d.\n' "$updated"
+    fi
+fi
 exit "$failed"
 CHECK
 }
 
-wow-update() { _acore_update_preview all; }
-wow-updatemods() { _acore_update_preview modules; }
+wow-update() { _acore_update preview all; }
+wow-updatemods() { _acore_update preview modules; }
+
+wow-update-pull() {
+    if (( $# == 1 )) && [[ $1 == core || $1 == modules ]]; then
+        _acore_update pull "$1"
+        return
+    fi
+    if (( $# == 2 )) && [[ $1 == module && -n $2 && $2 != */* ]]; then
+        _acore_update pull module "$2"
+        return
+    fi
+    ui_printf error 'Usage: wow-update-pull core | modules | module NAME\n' >&2
+    return 2
+}
 
 # ----------------------------------------------------------------- config ---
 # wow-conf [NAME]

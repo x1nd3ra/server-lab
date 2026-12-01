@@ -30,9 +30,25 @@ Backups
 Updates and builds
   wow-update              Fetch and preview core and module changes
   wow-updatemods          Fetch and preview module changes
+  wow-update-pull core | modules | module NAME
+                          Fast-forward the selected source checkout(s)
   wow-build [JOBS]        Reconfigure, rebuild and install
   wow-compile [JOBS]      Reconfigure, clean-build and install
 ```
+
+## Pull source updates
+
+Start with `wow-update` (core and modules) or `wow-updatemods` (modules only) to see incoming commits. Then choose one target.
+
+| Command | Checkouts updated |
+| --- | --- |
+| `wow-update-pull core` | Core only |
+| `wow-update-pull modules` | Every Git checkout discovered directly under `src/modules/` |
+| `wow-update-pull module NAME` | One module, using the exact folder name shown in the preview |
+
+Each clean checkout advances only if Git can move its current branch forward to its configured upstream. Local edits, staged changes, untracked files, local-only commits and unfinished Git operations require attention. If one module fails, the command continues with the remaining modules and returns status 1. Earlier updates stay in place. The summary counts the checkouts that advanced. Inspect the reported repository before retrying.
+
+The pull command ends after updating source. Building, changing live configurations, applying database updates and restarting the server are separate administrator actions.
 
 ## Account and directories
 

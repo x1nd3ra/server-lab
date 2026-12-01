@@ -279,6 +279,106 @@ done
 rm "$TEST_BIN/git"
 pass
 
+stage "pull: exact scope and fast-forward updates in disposable checkouts"
+core="$ACORE_ROOT/src"
+alpha="$core/modules/mod-alpha"
+beta="$core/modules/mod-beta"
+core_before=$(git -C "$core" rev-parse HEAD)
+alpha_before=$(git -C "$alpha" rev-parse HEAD)
+for name in core mod-alpha mod-beta; do push_commit "$name" "pull fixture $name"; done
+run_fn wow-update
+assert_rc 0 "preview with incoming commits"
+assert_eq "$(git -C "$core" rev-parse HEAD)" "$core_before" "preview preserves HEAD"
+run_fn wow-update-pull core
+assert_rc 0 "core-only fast-forward"
+assert_eq "$(git -C "$core" rev-parse HEAD)" "$(git -C "$TEST_ROOT/seed-core" rev-parse HEAD)" "core advanced"
+assert_eq "$(git -C "$alpha" rev-parse HEAD)" "$alpha_before" "module untouched"
+run_fn wow-update-pull module mod-beta
+assert_rc 0 "single module fast-forward"
+assert_eq "$(git -C "$beta" rev-parse HEAD)" "$(git -C "$TEST_ROOT/seed-mod-beta" rev-parse HEAD)" "selected module advanced"
+assert_eq "$(git -C "$alpha" rev-parse HEAD)" "$alpha_before" "other module untouched"
+run_fn wow-update-pull module mod-beta
+assert_rc 0 "repeat pull"
+assert_contains "$out" "Repositories advanced: 0" "repeat is a no-op"
+run_fn wow-update-pull
+assert_rc 2 "scope required"
+run_fn wow-update-pull module ../core
+assert_rc 2 "only immediate module names accepted"
+for name in missing not-a-repo; do
+    run_fn wow-update-pull module "$name"
+    assert_rc 1 "invalid individual checkout"
+done
+pass
+
+stage "pull: local changes, divergence, failed upstream and partial results"
+push_commit mod-beta "second beta change"
+for dirty in untracked tracked staged; do
+    case $dirty in
+        untracked) printf 'keep\n' > "$alpha/local" ;;
+        tracked) printf 'keep\n' >> "$alpha/file.txt" ;;
+        staged) git -C "$alpha" add file.txt ;;
+    esac
+    run_fn wow-update-pull modules
+    assert_rc 1 "refuse $dirty change"
+    assert_contains "$out" 'update failed for mod-alpha' "failed checkout named"
+    assert_eq "$(git -C "$alpha" rev-parse HEAD)" "$alpha_before" "dirty checkout untouched"
+    if [[ $dirty == untracked ]]; then
+        assert_contains "$out" 'Update incomplete. Repositories advanced: 1' "partial update reported"
+        assert_eq "$(cat "$alpha/local")" keep "untracked content preserved"
+        assert_eq "$(git -C "$beta" rev-parse HEAD)" "$(git -C "$TEST_ROOT/seed-mod-beta" rev-parse HEAD)" "later module advanced"
+        rm "$alpha/local"
+    else
+        assert_eq "$(tail -1 "$alpha/file.txt")" keep "edit preserved"
+    fi
+done
+git -C "$alpha" commit -qm 'local work'
+local_commit=$(git -C "$alpha" rev-parse HEAD)
+run_fn wow-update-pull module mod-alpha
+assert_rc 1 "diverged branches refused"
+assert_eq "$(git -C "$alpha" rev-parse HEAD)" "$local_commit" "local commit preserved"
+git -C "$alpha" switch -q --detach
+run_fn wow-update-pull module mod-alpha
+assert_rc 1 "detached HEAD refused"
+git -C "$alpha" switch -qc no-upstream
+run_fn wow-update-pull module mod-alpha
+assert_rc 1 "missing upstream refused"
+git -C "$alpha" switch -q main
+git -C "$alpha" remote set-url origin "$TEST_ROOT/missing.git"
+run_fn wow-update-pull module mod-alpha
+assert_rc 1 "unavailable remote refused"
+assert_eq "$(git -C "$alpha" rev-parse HEAD)" "$local_commit" "failed fetch preserves local HEAD"
+git -C "$alpha" remote set-url origin "$REMOTES/mod-alpha.git"
+run_fn wow-update-pull modules
+assert_contains "$out" 'Skipped: not a Git checkout.' "plain folder skipped"
+pass
+
+stage "pull: protect ignored paths, active Git operations and a deleted upstream"
+seed="$TEST_ROOT/seed-mod-beta"
+printf 'upstream copy\n' > "$seed/generated.txt"
+git -C "$seed" add generated.txt
+git -C "$seed" commit -qm 'track a previously ignored file'
+git -C "$seed" push -q origin main
+printf 'generated.txt\n' >> "$beta/.git/info/exclude"
+printf 'keep local copy\n' > "$beta/generated.txt"
+before=$(git -C "$beta" rev-parse HEAD)
+run_fn wow-update-pull module mod-beta
+assert_rc 1 "ignored file collision refused"
+assert_eq "$(cat "$beta/generated.txt")" "keep local copy" "ignored file preserved"
+assert_eq "$(git -C "$beta" rev-parse HEAD)" "$before" "collision preserves HEAD"
+rm "$beta/generated.txt"
+git -C "$beta" bisect start
+run_fn wow-update-pull module mod-beta
+assert_rc 1 "active bisect refused"
+git -C "$beta" bisect reset
+git -C "$seed" push -q origin main:temporary
+git -C "$beta" fetch -q origin
+git -C "$beta" branch -qu origin/temporary
+git -C "$seed" push -q origin --delete temporary
+run_fn wow-update-pull module mod-beta
+assert_rc 1 "deleted upstream refused despite a cached tracking ref"
+assert_eq "$(git -C "$beta" rev-parse HEAD)" "$before" "stale ref not merged"
+pass
+
 # ------------------------------------------------------------------ Stage e ---
 stage "e: wow-conf lists, opens by name, and reports ambiguity"
 ETC="$ACORE_ROOT/env/dist/etc"
