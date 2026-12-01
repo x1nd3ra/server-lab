@@ -82,6 +82,10 @@ esac
 # ----------------------------------------------------------- prerequisites ---
 required=(gzip sha256sum find sort date df du awk sed head tail grep wc tr realpath mktemp hostname numfmt)
 if [[ "$MODE" == restore ]]; then
+    if [[ -z ${ACORE_DIR:-} ]]; then
+        printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+        exit 2
+    fi
     required+=(pgrep mysql bash)
 fi
 for command_name in "${required[@]}"; do

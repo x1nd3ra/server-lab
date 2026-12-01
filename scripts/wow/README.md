@@ -55,6 +55,12 @@ sudo install -o root -g root -m 0644 \
     /usr/local/lib/server-lab/wow/
 ~~~
 
+## Calling a script directly
+
+The shortcuts supply the installation directory and run each script under the appropriate account. For a direct call to a backup, restore, or config script, set `ACORE_DIR` to the installation directory containing `env/dist`. If you use `sudo`, pass the value with `env` after `sudo` so the script receives it.
+
+Config update and overwrite look for the source checkout under `$ACORE_DIR/src`. Set `ACORE_SOURCE_DIR` if your checkout lives elsewhere. Direct archive verification with `wow-restore.sh --check` needs only the backup location. An interactive restore needs the installation path to make its safety backup.
+
 ## Check startup
 
-Run `wow-status`, then `wow-start`. Run `wow-status` again after entering the realm. Check that both processes and their TCP listeners appear.
+Run `wow-status`, then `wow-start`. Before starting either process, `wow-start` checks that the service account can execute both server binaries. If either check fails, it prints the path and starts neither server. The individual shortcuts `wow-start-auth` and `wow-start-world` check only the requested binary. Run `wow-status` again after entering the realm. Check that both processes and their TCP listeners appear.

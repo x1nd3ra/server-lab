@@ -44,9 +44,13 @@ case "${1:-}" in
         ;;
 esac
 
-[[ -n "${HOME:-}" ]] || fail 'HOME is not set; cannot determine server and backup locations.'
+if [[ -z ${ACORE_DIR:-} ]]; then
+    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    exit 2
+fi
 
-ACORE_DIR="${ACORE_DIR:-$HOME/azerothcore-wotlk}"
+[[ -n "${HOME:-}" ]] || fail 'HOME is not set; cannot determine the backup location.'
+
 ETC_DIR="$ACORE_DIR/env/dist/etc"
 BACKUP_ROOT="${WOW_BACKUP_DIR:-$HOME/wow-backups}"
 

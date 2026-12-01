@@ -465,14 +465,38 @@ log_clear
 ACORE_WORLD_SESSION=custom-world run_fn wow-world
 assert_contains "$(<"$TEST_LOG")" "tmux attach -t =custom-world" "the world session name is a setting"
 log_clear
+bin="$ACORE_ROOT/env/dist/bin"
+mkdir -p "$bin"
 for server in auth world; do
+    binary="$bin/${server}server"
+    log_clear
+    run_fn "wow-start-$server"
+    assert_rc 1 "individual start rejects its missing executable"
+    assert_contains "$out" "$binary" "missing executable is named"
+    assert_not_contains "$(<"$TEST_LOG")" "tmux new-session" "nothing launched"
+
+    touch "$binary"
+    chmod +x "$binary"
     : > "$TEST_STATE/running"
     log_clear
     run_fn "wow-start-$server"
     assert_rc 0 "individual start"
     assert_eq "$(count_lines '^tmux new-session' "$TEST_LOG")" "1" "only one launch"
     assert_contains "$(<"$TEST_LOG")" "/${server}server --config" "requested server"
+    rm "$binary"
 done
+touch "$bin/authserver"
+chmod +x "$bin/authserver"
+for problem in missing non-executable; do
+    if [[ $problem == non-executable ]]; then touch "$bin/worldserver"; fi
+    : > "$TEST_STATE/running"
+    log_clear
+    run_fn wow-start
+    assert_rc 1 "combined start rejects a $problem worldserver"
+    assert_contains "$out" "$bin/worldserver" "worldserver path is named"
+    assert_not_contains "$(<"$TEST_LOG")" "tmux new-session" "authserver was not launched"
+done
+chmod +x "$bin/worldserver"
 : > "$TEST_STATE/running"
 log_clear
 run_fn wow-start

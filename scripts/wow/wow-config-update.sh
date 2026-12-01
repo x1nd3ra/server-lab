@@ -7,13 +7,17 @@
 
 set -euo pipefail
 
+if [[ -z ${ACORE_DIR:-} ]]; then
+    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    exit 2
+fi
+
 if [[ -z "${HOME:-}" ]]; then
-    printf 'ERROR: HOME is not set; cannot locate the AzerothCore installation.\n' >&2
+    printf 'ERROR: HOME is not set; cannot locate configuration snapshots.\n' >&2
     exit 1
 fi
 
-ACORE_DIR="${ACORE_DIR:-$HOME/azerothcore-wotlk}"
-ACORE_SOURCE_DIR="${ACORE_SOURCE_DIR:-$ACORE_DIR}"
+ACORE_SOURCE_DIR="${ACORE_SOURCE_DIR:-$ACORE_DIR/src}"
 MERGER="$ACORE_SOURCE_DIR/apps/config-merger/python/config_merger.py"
 ETC_DIR="$ACORE_DIR/env/dist/etc"
 MODULES_DIR="$ETC_DIR/modules"

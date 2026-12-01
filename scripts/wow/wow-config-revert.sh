@@ -5,12 +5,16 @@
 
 set -euo pipefail
 
+if [[ -z ${ACORE_DIR:-} ]]; then
+    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    exit 2
+fi
+
 if [[ -z "${HOME:-}" ]]; then
     printf 'ERROR: HOME is not set; cannot locate configuration snapshots.\n' >&2
     exit 1
 fi
 
-ACORE_DIR="${ACORE_DIR:-$HOME/azerothcore-wotlk}"
 ETC_DIR="$ACORE_DIR/env/dist/etc"
 BACKUP_ROOT="${WOW_CONFIG_OVERWRITE_BACKUP_ROOT:-$HOME/wow-config-overwrite-backups}"
 

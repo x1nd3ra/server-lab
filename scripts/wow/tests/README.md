@@ -7,6 +7,8 @@ option follows sourced helpers.
 git ls-files -z -- '*.sh' '*.bash' | xargs -0 shellcheck -x
 ~~~
 
+Run `bash scripts/wow/tests/test-install-path.sh` to check missing installation paths and source checkout selection with a disposable installation. Run `bash scripts/wow/tests/test-acore-admin.sh` to verify startup preflight and shortcut argument passing.
+
 Config scripts. The test builds a disposable fake AzerothCore tree under `/tmp` and leaves it in place for inspection. It does not read or change the real `~/azerothcore-wotlk` configuration. Its process-running branch uses a `pgrep` stub; the real `pgrep -a -x` check was confirmed separately on 4 November 2026 with both servers running.
 
 ~~~bash

@@ -22,9 +22,13 @@ export ACORE_WORLD_SESSION=test-world
 source "$(dirname -- "$0")/../acore-admin.bash"
 sudo() {
     [[ $1 != -v ]] || return 0
-    [[ $1 == -u && $2 == "$ACORE_USER" && $3 == -H && $4 == tmux ]] || return 1
-    shift 4
-    mux "$@"
+    [[ $1 == -u && $2 == "$ACORE_USER" && $3 == -H ]] || return 1
+    shift 3
+    case $1 in
+        test) "$@" ;;
+        tmux) shift; mux "$@" ;;
+        *) return 1 ;;
+    esac
 }
 bin=$ACORE_ROOT/env/dist/bin
 mkdir -p "$bin"

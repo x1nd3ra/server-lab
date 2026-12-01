@@ -121,6 +121,17 @@ _acore_start() {
     local server session process
     sudo -v || return
 
+    # Check every requested binary as the account that will launch it.
+    local binary
+    for server in "$@"; do
+        binary="$runtime/bin/${server}server"
+        if ! sudo -u "$ACORE_USER" -H test -f "$binary" ||
+            ! sudo -u "$ACORE_USER" -H test -x "$binary"; then
+            printf 'Server executable is missing or not executable by %s: %s\n' "$ACORE_USER" "$binary" >&2
+            return 1
+        fi
+    done
+
     for server in "$@"; do
         case $server in
             auth) session=$ACORE_AUTH_SESSION ;;

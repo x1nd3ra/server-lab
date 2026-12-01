@@ -43,7 +43,7 @@ TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/wow-config-overwrite-test.XXXXXX")"
 TEST_HOME="$TEST_ROOT/home"
 TEST_ACORE_DIR="$TEST_HOME/azerothcore-wotlk"
 TEST_ETC_DIR="$TEST_ACORE_DIR/env/dist/etc"
-TEST_MODULE_SOURCE="$TEST_ACORE_DIR/modules"
+TEST_MODULE_SOURCE="$TEST_ACORE_DIR/src/modules"
 TEST_BACKUP_ROOT="$TEST_HOME/wow-config-overwrite-backups"
 TEST_BIN="$TEST_ROOT/test-bin"
 
