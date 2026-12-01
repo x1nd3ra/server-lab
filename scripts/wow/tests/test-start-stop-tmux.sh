@@ -73,7 +73,7 @@ check_stop() {
 wow-start > "$root/output"
 grep -Fx 'Launch submitted: test-auth' "$root/output"
 grep -Fx 'Launch submitted: test-world' "$root/output"
-grep -F 'Realm readiness unchecked.' "$root/output"
+grep -Fx 'Inspect startup with wow-world.' "$root/output"
 wow-start > "$root/output"
 grep -Fx 'Already running: worldserver in test-world.' "$root/output"
 check_stop

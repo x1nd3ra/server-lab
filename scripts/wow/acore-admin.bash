@@ -17,9 +17,7 @@
 : "${ACORE_AUTH_SESSION:=wow-auth}"                         # tmux session names
 : "${ACORE_WORLD_SESSION:=wow-world}"
 
-# Remove aliases from earlier versions of this file. An alias would hide the
-# function of the same name. Shortcuts the reader defines for themselves, such as
-# wow-pb, are not touched.
+# Clear managed aliases so Bash resolves each shortcut to its function.
 unset -f wow 2>/dev/null || true
 unalias wow wow-help wow-cfg-auth wow-cfg-world wow-cfg-pb wow-start-auth wow-start-world wow-status wow-auth wow-start wow-stop wow-build wow-compile wow-update wow-updatemods \
     wow-world wow-conf wow-config-update wow-config-overwrite \
@@ -204,7 +202,7 @@ wow-stop() {
         _acore_tmux send-keys -t "$pane" C-c || return
         _acore_wait_for_stop authserver || return
     fi
-    printf 'Both migrated server processes are stopped.\n'
+    printf 'authserver and worldserver are stopped.\n'
 }
 
 # ------------------------------------------------------------------ build ---
@@ -374,11 +372,11 @@ wow-cfg-pb() { _acore_edit_config modules/playerbots.conf; }
 # -------------------------------------------------- installed script copies ---
 # The wrappers below run root-owned copies in $ACORE_SCRIPT_DIR, so a script
 # cannot be changed by the account that runs it and nothing depends on the
-# administrator's home folder. Install them as described in the server-lab WoW README.
+# administrator's home folder. The install chapter, step 2, installs these copies.
 _acore_require_script() {
     local path="$ACORE_SCRIPT_DIR/$1"
     if [[ ! -r "$path" ]]; then
-        printf 'Script missing: %s. See the server-lab WoW README for installation.\n' "$path" >&2
+        printf 'Script missing: %s. See the srv-learn install chapter, step 2 (Install the server shortcuts).\n' "$path" >&2
         return 1
     fi
 }

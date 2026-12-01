@@ -417,7 +417,7 @@ for cmd in wow-backup wow-backup-full wow-restore wow-config-update wow-config-o
     run_fn "$cmd"
     assert_rc 1 "$cmd fails when its script is not installed"
     assert_contains "$out" "Script missing: $ACORE_SCRIPT_DIR/" "$cmd names the missing script"
-    assert_contains "$out" "server-lab WoW README" "$cmd points to the README"
+    assert_contains "$out" "install chapter, step 2 (Install the server shortcuts)" "$cmd points to the installation step"
 done
 assert_eq "$(count_lines '^sudo' "$TEST_LOG")" "0" "nothing runs through sudo when a script is missing"
 for s in wow-backup.sh wow-restore.sh wow-config-update.sh wow-config-overwrite.sh wow-config-revert.sh; do
@@ -484,7 +484,7 @@ printf 'worldserver 4242\nauthserver 4343\n' > "$TEST_STATE/running"
 log_clear
 run_fn wow-stop
 assert_rc 0 "wow-stop"
-assert_contains "$out" "Both migrated server processes are stopped." "completion line"
+assert_contains "$out" "authserver and worldserver are stopped." "completion line"
 assert_contains "$(<"$TEST_LOG")" "tmux send-keys -t %1 C-u server shutdown 20 Enter" "orderly shutdown typed into the world pane"
 assert_contains "$(<"$TEST_LOG")" "tmux send-keys -t %2 C-c" "Ctrl+C sent to the auth pane"
 assert_contains "$(<"$TEST_LOG")" "pgrep user=testsvc name=worldserver" "process checks use the service account setting"
