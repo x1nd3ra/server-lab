@@ -428,11 +428,12 @@ printf 'RAN=%s ARGS=%s ACORE_DIR=%s ACORE_SOURCE_DIR=%s WOW_BACKUP_DIR=%s STDIN=
 FAKE
 done
 log_clear
-run_fn wow-backup <<< ""
+NO_COLOR=1 run_fn wow-backup <<< ""
 assert_contains "$out" "RAN=wow-backup.sh" "wow-backup runs its script"
 assert_contains "$out" "ACORE_DIR=$ACORE_ROOT" "ACORE_DIR is passed"
 assert_contains "$out" "WOW_BACKUP_DIR=$ACORE_BACKUP_DIR" "WOW_BACKUP_DIR is passed"
 assert_contains "$(<"$TEST_LOG")" "sudo user=root cmd=env" "archive scripts run as root"
+assert_contains "$(<"$TEST_LOG")" "env NO_COLOR=1" "archive wrapper passes NO_COLOR through sudo"
 run_fn wow-backup-full <<< ""
 assert_contains "$out" "ARGS=--full" "wow-backup-full passes --full"
 run_fn wow-restore --check <<< ""
@@ -444,7 +445,8 @@ assert_contains "$(<"$TEST_LOG")" 'WOW_STANDARD_DBS=lab_auth lab_chars' 'custom 
 assert_contains "$(<"$TEST_LOG")" 'WOW_FULL_DBS=lab_auth lab_world' 'custom Full scope crosses sudo'
 for cmd in wow-config-update wow-config-overwrite wow-config-revert; do
     log_clear
-    run_fn "$cmd" <<< "typed answer"
+    NO_COLOR=1 run_fn "$cmd" <<< "typed answer"
+    assert_contains "$(<"$TEST_LOG")" "env NO_COLOR=1" "$cmd passes NO_COLOR through sudo"
     assert_rc 0 "$cmd runs"
     assert_contains "$out" "RAN=$cmd.sh" "$cmd runs its own script"
     assert_contains "$out" "ACORE_DIR=$ACORE_ROOT" "$cmd gets ACORE_DIR"

@@ -7,13 +7,16 @@
 
 set -euo pipefail
 
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/bash/ui.sh" || exit 1
+
 if [[ -z ${ACORE_DIR:-} ]]; then
-    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    ui_printf error 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
     exit 2
 fi
 
 if [[ -z "${HOME:-}" ]]; then
-    printf 'ERROR: HOME is not set; cannot locate configuration snapshots.\n' >&2
+    ui_printf error 'ERROR: HOME is not set; cannot locate configuration snapshots.\n' >&2
     exit 1
 fi
 
@@ -24,23 +27,23 @@ MODULES_DIR="$ETC_DIR/modules"
 
 # Check the required command and source files before modifying any configuration.
 if ! command -v python3 >/dev/null 2>&1; then
-    printf 'ERROR: python3 was not found. Install Python 3 or correct your PATH.\n' >&2
+    ui_printf error 'ERROR: python3 was not found. Install Python 3 or correct your PATH.\n' >&2
     exit 1
 fi
 
 if [[ ! -f "$MERGER" || ! -r "$MERGER" ]]; then
-    printf 'ERROR: AzerothCore Python Config Merger was not found or is not readable:\n  %s\n' "$MERGER" >&2
+    ui_printf error 'ERROR: AzerothCore Python Config Merger was not found or is not readable:\n  %s\n' "$MERGER" >&2
     printf 'Check the AzerothCore source checkout and update it if necessary.\n' >&2
     exit 1
 fi
 
 if [[ ! -d "$ETC_DIR" ]]; then
-    printf 'ERROR: installed configuration directory does not exist:\n  %s\n' "$ETC_DIR" >&2
+    ui_printf error 'ERROR: installed configuration directory does not exist:\n  %s\n' "$ETC_DIR" >&2
     exit 1
 fi
 
 if [[ ! -d "$MODULES_DIR" ]]; then
-    printf 'ERROR: installed module configuration directory does not exist:\n  %s\n' "$MODULES_DIR" >&2
+    ui_printf error 'ERROR: installed module configuration directory does not exist:\n  %s\n' "$MODULES_DIR" >&2
     exit 1
 fi
 
@@ -51,23 +54,23 @@ for config_name in authserver worldserver; do
     live_file="$ETC_DIR/$config_name.conf"
 
     if [[ ! -f "$dist_file" || ! -r "$dist_file" ]]; then
-        printf 'ERROR: missing or unreadable distribution template:\n  %s\n' "$dist_file" >&2
+        ui_printf error 'ERROR: missing or unreadable distribution template:\n  %s\n' "$dist_file" >&2
         exit 1
     fi
 
     if [[ ! -f "$live_file" || ! -r "$live_file" ]]; then
-        printf 'ERROR: missing or unreadable live configuration:\n  %s\n' "$live_file" >&2
+        ui_printf error 'ERROR: missing or unreadable live configuration:\n  %s\n' "$live_file" >&2
         exit 1
     fi
 
     if [[ ! -w "$live_file" ]]; then
-        printf 'ERROR: live configuration is not writable:\n  %s\n' "$live_file" >&2
+        ui_printf error 'ERROR: live configuration is not writable:\n  %s\n' "$live_file" >&2
         exit 1
     fi
 done
 
 if [[ ! -w "$ETC_DIR" ]]; then
-    printf 'ERROR: configuration directory is not writable; the merger cannot create its backup files:\n  %s\n' "$ETC_DIR" >&2
+    ui_printf error 'ERROR: configuration directory is not writable; the merger cannot create its backup files:\n  %s\n' "$ETC_DIR" >&2
     exit 1
 fi
 
@@ -78,7 +81,7 @@ module_dist_files=("$MODULES_DIR"/*.conf.dist)
 
 if (( ${#module_dist_files[@]} > 0 )); then
     if [[ ! -w "$MODULES_DIR" ]]; then
-        printf 'ERROR: module configuration directory is not writable; the merger cannot create its backup files:\n  %s\n' "$MODULES_DIR" >&2
+        ui_printf error 'ERROR: module configuration directory is not writable; the merger cannot create its backup files:\n  %s\n' "$MODULES_DIR" >&2
         exit 1
     fi
 
@@ -86,22 +89,22 @@ if (( ${#module_dist_files[@]} > 0 )); then
         live_file="${dist_file%.dist}"
 
         if [[ ! -r "$dist_file" ]]; then
-            printf 'ERROR: module distribution template is not readable:\n  %s\n' "$dist_file" >&2
+            ui_printf error 'ERROR: module distribution template is not readable:\n  %s\n' "$dist_file" >&2
             exit 1
         fi
 
         if [[ ! -f "$live_file" ]]; then
-            printf 'WARNING: no matching live module config; AzerothCore Config Merger will skip it:\n  %s\n' "$live_file" >&2
+            ui_printf warning 'WARNING: no matching live module config; AzerothCore Config Merger will skip it:\n  %s\n' "$live_file" >&2
             continue
         fi
 
         if [[ ! -r "$live_file" || ! -w "$live_file" ]]; then
-            printf 'ERROR: module config exists but is not readable and writable:\n  %s\n' "$live_file" >&2
+            ui_printf error 'ERROR: module config exists but is not readable and writable:\n  %s\n' "$live_file" >&2
             exit 1
         fi
     done
 else
-    printf 'WARNING: no module .conf.dist templates were found in %s.\n' "$MODULES_DIR" >&2
+    ui_printf warning 'WARNING: no module .conf.dist templates were found in %s.\n' "$MODULES_DIR" >&2
 fi
 
 # Preserve the complete installed configuration directory before the merger runs.
@@ -111,41 +114,41 @@ BACKUP_ROOT="$HOME/wow-config-update-backups"
 umask 077
 
 if ! mkdir -p -- "$BACKUP_ROOT" || ! chmod 700 "$BACKUP_ROOT"; then
-    printf 'ERROR: could not create or secure the private configuration snapshot directory:\n  %s\n' "$BACKUP_ROOT" >&2
+    ui_printf error 'ERROR: could not create or secure the private configuration snapshot directory:\n  %s\n' "$BACKUP_ROOT" >&2
     exit 1
 fi
 
 snapshot_stamp="$(date +%F_%H-%M-%S)"
 if ! SNAPSHOT_DIR="$(mktemp -d "$BACKUP_ROOT/${snapshot_stamp}_XXXXXX")"; then
-    printf 'ERROR: could not create a unique configuration snapshot directory under %s.\n' "$BACKUP_ROOT" >&2
+    ui_printf error 'ERROR: could not create a unique configuration snapshot directory under %s.\n' "$BACKUP_ROOT" >&2
     exit 1
 fi
 
 if ! cp -a "$ETC_DIR/." "$SNAPSHOT_DIR/"; then
-    printf 'ERROR: configuration snapshot copy failed. No Config Merger changes were started.\n' >&2
+    ui_printf error 'ERROR: configuration snapshot copy failed. No Config Merger changes were started.\n' >&2
     printf 'The incomplete snapshot was left for inspection at: %s\n' "$SNAPSHOT_DIR" >&2
     exit 1
 fi
 
 if ! touch "$SNAPSHOT_DIR/COMPLETE"; then
-    printf 'ERROR: could not mark the configuration snapshot complete. No Config Merger changes were started.\n' >&2
+    ui_printf error 'ERROR: could not mark the configuration snapshot complete. No Config Merger changes were started.\n' >&2
     exit 1
 fi
 
-printf 'Configuration safety snapshot created: %s\n' "$SNAPSHOT_DIR"
+ui_printf success 'Configuration safety snapshot created: %s\n' "$SNAPSHOT_DIR"
 
 run_merger() {
     local target="$1"
     local description="$2"
     local status
 
-    printf '\n=== Merging %s ===\n' "$description"
+    ui_printf heading '\n=== Merging %s ===\n' "$description"
 
     if python3 "$MERGER" "$ETC_DIR" "$target"; then
-        printf 'Finished processing %s.\n' "$description"
+        ui_printf success 'Finished processing %s.\n' "$description"
     else
         status=$?
-        printf 'ERROR: Config Merger failed while processing %s (exit status %s). Stopping; later stages were not run.\n' \
+        ui_printf error 'ERROR: Config Merger failed while processing %s (exit status %s). Stopping; later stages were not run.\n' \
             "$description" "$status" >&2
         return "$status"
     fi
@@ -160,4 +163,4 @@ else
     printf '\nNo module templates to process; skipping the module merge.\n'
 fi
 
-printf '\nConfig Merger commands completed. Review the output above and inspect any updated .conf files and timestamped .bak files.\n'
+ui_printf success '\nConfig Merger commands completed. Review the output above and inspect any updated .conf files and timestamped .bak files.\n'

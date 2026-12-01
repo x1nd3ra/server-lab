@@ -49,7 +49,8 @@ source ~/server-lab/scripts/wow/acore-admin.bash
 Install the archive and configuration scripts from your checkout. A wrapper prints `Script missing: PATH` until its script is installed. Reinstall after any script changes.
 
 ~~~bash
-sudo install -d -o root -g root -m 0755 /usr/local/lib/server-lab/wow
+sudo install -D -o root -g root -m 0644 \
+    ~/server-lab/scripts/wow/lib/bash/ui.sh /usr/local/lib/server-lab/wow/lib/bash/ui.sh &&
 sudo install -o root -g root -m 0644 \
     ~/server-lab/scripts/wow/wow-{archive-settings,backup,restore,config-update,config-overwrite,config-revert}.sh \
     /usr/local/lib/server-lab/wow/

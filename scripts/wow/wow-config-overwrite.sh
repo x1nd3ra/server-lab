@@ -5,13 +5,16 @@
 
 set -euo pipefail
 
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/bash/ui.sh" || exit 1
+
 if [[ -z ${ACORE_DIR:-} ]]; then
-    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    ui_printf error 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
     exit 2
 fi
 
 if [[ -z "${HOME:-}" ]]; then
-    printf 'ERROR: HOME is not set; cannot determine the backup location.\n' >&2
+    ui_printf error 'ERROR: HOME is not set; cannot determine the backup location.\n' >&2
     exit 1
 fi
 
@@ -21,7 +24,7 @@ MODULE_SOURCE_DIR="$ACORE_SOURCE_DIR/modules"
 BACKUP_ROOT="${WOW_CONFIG_OVERWRITE_BACKUP_ROOT:-$HOME/wow-config-overwrite-backups}"
 
 fail() {
-    printf 'ERROR: %s\n' "$*" >&2
+    ui_printf error 'ERROR: %s\n' "$*" >&2
     exit 1
 }
 
@@ -104,14 +107,14 @@ if [[ -e "$ETC_DIR/modules" && ( ! -d "$ETC_DIR/modules" || -L "$ETC_DIR/modules
 fi
 
 printf '\n============================================================\n'
-printf 'CONFIGURATION HARD OVERWRITE — DESTRUCTIVE OPERATION\n'
+ui_printf danger 'CONFIGURATION HARD OVERWRITE — DESTRUCTIVE OPERATION\n'
 printf '============================================================\n'
 printf 'Installation: %s\n' "$ACORE_DIR"
 printf 'Targets:      %s configuration file(s)\n\n' "${#sources[@]}"
 for i in "${!sources[@]}"; do
     target="$ETC_DIR/${relative_targets[$i]}"
     if [[ -f "$target" ]]; then
-        printf '  REPLACE  %s\n' "${relative_targets[$i]}"
+        ui_printf warning '  REPLACE  %s\n' "${relative_targets[$i]}"
     else
         printf '  CREATE   %s\n' "${relative_targets[$i]}"
     fi
@@ -119,12 +122,12 @@ done
 printf '\nExisting config contents will be saved in a private snapshot first.\n'
 printf 'New config files will be recorded so the revert script can remove them.\n'
 printf 'Backup location: %s\n\n' "$BACKUP_ROOT"
-printf 'This resets the listed live configs to their current template contents.\n'
-printf 'All custom values in those files will be replaced.\n'
+ui_printf warning 'This resets the listed live configs to their current template contents.\n'
+ui_printf warning 'All custom values in those files will be replaced.\n'
 
 read -r -p 'Type OVERWRITE CONFIGS to continue: ' confirmation
 [[ "$confirmation" == 'OVERWRITE CONFIGS' ]] || {
-    printf 'Aborted. No configuration files were changed.\n'
+    ui_printf warning 'Aborted. No configuration files were changed.\n'
     exit 1
 }
 
@@ -149,7 +152,7 @@ if ! SNAPSHOT_DIR="$(mktemp -d "$BACKUP_ROOT/${snapshot_stamp}_overwrite_XXXXXX"
     fail "Could not create a unique snapshot directory under $BACKUP_ROOT"
 fi
 if ! chmod 700 -- "$SNAPSHOT_DIR"; then
-    printf 'ERROR: Could not secure snapshot permissions. Inspect the incomplete directory: %s\n' "$SNAPSHOT_DIR" >&2
+    ui_printf error 'ERROR: Could not secure snapshot permissions. Inspect the incomplete directory: %s\n' "$SNAPSHOT_DIR" >&2
     exit 1
 fi
 
@@ -157,72 +160,72 @@ printf 'overwrite\n' > "$SNAPSHOT_DIR/KIND"
 printf 'Created: %s\nAzerothCore directory: %s\n' "$(date --iso-8601=seconds)" "$ACORE_DIR" > "$SNAPSHOT_DIR/INFO.txt"
 : > "$SNAPSHOT_DIR/manifest.tsv"
 
-printf '\nCreating configuration snapshot...\n'
+ui_printf heading '\nCreating configuration snapshot...\n'
 for relative_target in "${relative_targets[@]}"; do
     target="$ETC_DIR/$relative_target"
     if [[ -L "$target" ]]; then
-        printf 'ERROR: Destination became a symbolic link during preparation: %s\n' "$target" >&2
+        ui_printf error 'ERROR: Destination became a symbolic link during preparation: %s\n' "$target" >&2
         printf 'Incomplete snapshot retained at: %s\n' "$SNAPSHOT_DIR" >&2
         exit 1
     elif [[ -f "$target" ]]; then
         printf 'EXISTING\t%s\n' "$relative_target" >> "$SNAPSHOT_DIR/manifest.tsv"
         snapshot_file="$SNAPSHOT_DIR/files/$relative_target"
         if ! mkdir -p -- "$(dirname "$snapshot_file")" || ! cp -a -- "$target" "$snapshot_file"; then
-            printf 'ERROR: Could not snapshot %s. No overwrite copies were started.\n' "$relative_target" >&2
+            ui_printf error 'ERROR: Could not snapshot %s. No overwrite copies were started.\n' "$relative_target" >&2
             printf 'Incomplete snapshot retained at: %s\n' "$SNAPSHOT_DIR" >&2
             exit 1
         fi
     elif [[ ! -e "$target" ]]; then
         printf 'NEW\t%s\n' "$relative_target" >> "$SNAPSHOT_DIR/manifest.tsv"
     else
-        printf 'ERROR: Destination is not a regular file: %s\n' "$target" >&2
+        ui_printf error 'ERROR: Destination is not a regular file: %s\n' "$target" >&2
         printf 'Incomplete snapshot retained at: %s\n' "$SNAPSHOT_DIR" >&2
         exit 1
     fi
 done
 
 if ! touch "$SNAPSHOT_DIR/SNAPSHOT_COMPLETE"; then
-    printf 'ERROR: Could not mark the snapshot complete. No overwrite copies were started.\n' >&2
+    ui_printf error 'ERROR: Could not mark the snapshot complete. No overwrite copies were started.\n' >&2
     printf 'Inspect the snapshot at: %s\n' "$SNAPSHOT_DIR" >&2
     exit 1
 fi
-printf 'Complete snapshot created: %s\n' "$SNAPSHOT_DIR"
+ui_printf success 'Complete snapshot created: %s\n' "$SNAPSHOT_DIR"
 
 # The snapshot is now complete. Any failure below leaves it available to the
 # companion revert script; no attempt is made to hide a partial overwrite.
 if (( ${#module_templates[@]} > 0 )) && [[ ! -d "$ETC_DIR/modules" ]]; then
     if ! mkdir -p -- "$ETC_DIR/modules"; then
-        printf 'ERROR: Could not create the installed module config directory.\n' >&2
+        ui_printf error 'ERROR: Could not create the installed module config directory.\n' >&2
         printf 'No template copies were completed. Snapshot: %s\n' "$SNAPSHOT_DIR" >&2
         exit 1
     fi
 fi
 
-printf '\nApplying templates...\n'
+ui_printf heading '\nApplying templates...\n'
 for i in "${!sources[@]}"; do
     source_file="${sources[$i]}"
     relative_target="${relative_targets[$i]}"
     target="$ETC_DIR/$relative_target"
 
     if ! cp -- "$source_file" "$target"; then
-        printf 'ERROR: Copy failed for %s. The operation may be partial.\n' "$relative_target" >&2
+        ui_printf error 'ERROR: Copy failed for %s. The operation may be partial.\n' "$relative_target" >&2
         printf 'Use wow-config-revert with this snapshot to restore the previous state:\n  %s\n' "$SNAPSHOT_DIR" >&2
         exit 1
     fi
     if ! cmp -s -- "$source_file" "$target"; then
-        printf 'ERROR: Verification failed for %s.\n' "$relative_target" >&2
+        ui_printf error 'ERROR: Verification failed for %s.\n' "$relative_target" >&2
         printf 'Use wow-config-revert with this snapshot to restore the previous state:\n  %s\n' "$SNAPSHOT_DIR" >&2
         exit 1
     fi
-    printf '  Updated %s\n' "$relative_target"
+    ui_printf success '  Updated %s\n' "$relative_target"
 done
 
 if ! touch "$SNAPSHOT_DIR/OVERWRITE_COMPLETE"; then
-    printf 'WARNING: All files were copied and verified, but the completion marker could not be written.\n' >&2
+    ui_printf warning 'WARNING: All files were copied and verified, but the completion marker could not be written.\n' >&2
     printf 'The safety snapshot remains valid for reverting: %s\n' "$SNAPSHOT_DIR" >&2
     exit 1
 fi
 
-printf '\nOverwrite completed and verified.\n'
+ui_printf success '\nOverwrite completed and verified.\n'
 printf 'Safety snapshot: %s\n' "$SNAPSHOT_DIR"
 printf 'Review the resulting configs before starting authserver or worldserver.\n'

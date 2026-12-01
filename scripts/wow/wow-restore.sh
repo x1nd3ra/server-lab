@@ -25,20 +25,26 @@ CMD_NAME="wow-restore"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_SCRIPT="$SCRIPT_DIR/wow-backup.sh"
 
-# ---------------------------------------------------------------- colours ---
-# Colour only helps; every message also says what it means in words. Colours
-# are off when output is not a terminal, when NO_COLOR is set, or TERM=dumb.
-if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-dumb}" != dumb ]]; then
-    RST=$'\e[0m'; WHT=$'\e[1;97m'; RED=$'\e[1;91m'; YEL=$'\e[93m'; YELB=$'\e[1;93m'
-    GRN=$'\e[92m'; GRNB=$'\e[1;92m'; CYN=$'\e[1;96m'; DIM=$'\e[90m'; BAR=$'\e[1;97;41m'
-else
-    RST=''; WHT=''; RED=''; YEL=''; YELB=''; GRN=''; GRNB=''; CYN=''; DIM=''; BAR=''
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/lib/bash/ui.sh" || exit 1
+RST='' WHT='' RED='' YEL='' YELB='' GRN='' GRNB='' CYN='' DIM='' BAR=''
+if ui_enabled; then
+    RST=$(ui_code reset)
+    WHT=$(ui_code emphasis)
+    RED=$(ui_code error)
+    YEL=$(ui_code warning)
+    YELB=$(ui_code strong_warning)
+    GRN=$(ui_code success)
+    GRNB=$(ui_code strong_success)
+    CYN=$(ui_code heading)
+    DIM=$(ui_code detail)
+    BAR=$(ui_code danger)
 fi
 
 # Printing must never abort the script (for example if the terminal went away).
 out() { printf '%s\n' "$*" || true; }
 blank() { out ''; }
-err() { printf '%s\n' "${RED}ERROR: $*${RST}" >&2 || true; }
+err() { ui_printf error 'ERROR: %s\n' "$*" >&2 || true; }
 banner() {   # white-on-red bar, padded to a fixed width
     local text="$1" pad
     pad=$((66 - ${#text}))
@@ -83,7 +89,7 @@ esac
 required=(gzip sha256sum find sort date df du awk sed head tail grep wc tr realpath mktemp hostname numfmt)
 if [[ "$MODE" == restore ]]; then
     if [[ -z ${ACORE_DIR:-} ]]; then
-        printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+        ui_printf error 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
         exit 2
     fi
     required+=(pgrep mysql bash)

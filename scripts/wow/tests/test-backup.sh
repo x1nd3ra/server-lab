@@ -131,10 +131,20 @@ pass 'Standard includes two expected database dumps and a recursively private co
 
 printf '\n[2/12] Full scope...\n'
 : > "$DUMP_LOG"
-run_backup --full
+# Capture a real terminal as well as the piped Standard run above.
+# The terminal child expands BACKUP_SCRIPT after receiving its environment.
+# shellcheck disable=SC2016
+env -u NO_COLOR TERM=xterm HOME="$TEST_HOME" ACORE_DIR="$TEST_ACORE" WOW_BACKUP_DIR="$TEST_BACKUPS" \
+    TEST_DUMP_LOG="$DUMP_LOG" PATH="$MOCK_BIN:$PATH" BACKUP_SCRIPT="$BACKUP_SCRIPT" \
+    script -qec 'exec bash "$BACKUP_SCRIPT" --full' /dev/null </dev/null > "$TEST_ROOT/full.tty"
 mapfile -t full < <(find "$TEST_BACKUPS" -mindepth 1 -maxdepth 1 -type d -name '*_full_*' -print | sort)
 assert_eq "${#full[@]}" 1 'Full archive count'
 FULL="${full[0]}"
+grep -Fq $'\033[' "$TEST_ROOT/full.tty" || fail 'Full backup has no terminal colours'
+assert_eq "$(tail -n 1 "$TEST_ROOT/full.tty" | tr -d '\r')" "ARCHIVE_PATH=$FULL" 'Plain terminal archive record'
+if grep -Fq $'\033[' "$TEST_ROOT/standard-run.log" "$FULL/manifest.txt"; then
+    fail 'Colour escaped into redirected output or archive metadata'
+fi
 for db in acore_auth acore_characters acore_world acore_playerbots; do
     [[ -s "$FULL/${db}.sql.gz" ]] || fail "Full archive missing $db"
 done

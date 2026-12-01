@@ -5,13 +5,16 @@
 
 set -euo pipefail
 
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/bash/ui.sh" || exit 1
+
 if [[ -z ${ACORE_DIR:-} ]]; then
-    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    ui_printf error 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
     exit 2
 fi
 
 if [[ -z "${HOME:-}" ]]; then
-    printf 'ERROR: HOME is not set; cannot locate configuration snapshots.\n' >&2
+    ui_printf error 'ERROR: HOME is not set; cannot locate configuration snapshots.\n' >&2
     exit 1
 fi
 
@@ -19,7 +22,7 @@ ETC_DIR="$ACORE_DIR/env/dist/etc"
 BACKUP_ROOT="${WOW_CONFIG_OVERWRITE_BACKUP_ROOT:-$HOME/wow-config-overwrite-backups}"
 
 fail() {
-    printf 'ERROR: %s\n' "$*" >&2
+    ui_printf error 'ERROR: %s\n' "$*" >&2
     exit 1
 }
 
@@ -149,7 +152,7 @@ done
 
 mapfile -t snapshots < <(printf '%s\n' "${snapshots[@]}" | sort -r)
 
-printf '\nAvailable configuration snapshots (newest first):\n'
+ui_printf heading '\nAvailable configuration snapshots (newest first):\n'
 for i in "${!snapshots[@]}"; do
     kind="$(<"${snapshots[$i]}/KIND")"
     case "$kind" in
@@ -159,10 +162,10 @@ for i in "${!snapshots[@]}"; do
     printf '  %2d) %-27s %s\n' "$((i + 1))" "$label" "$(basename "${snapshots[$i]}")"
 done
 
-printf '\nSelect a snapshot to apply. This restores the files to the state recorded in that snapshot.\n'
+ui_printf warning '\nSelect a snapshot to apply. This restores the files to the state recorded in that snapshot.\n'
 read -r -p 'Snapshot number (or q to quit): ' selection
 if [[ "$selection" == q || "$selection" == Q ]]; then
-    printf 'Cancelled. No configuration files were changed.\n'
+    ui_printf warning 'Cancelled. No configuration files were changed.\n'
     exit 0
 fi
 [[ "$selection" =~ ^[0-9]+$ ]] || fail 'Please enter a listed number or q.'
@@ -172,7 +175,7 @@ selection_number=$((10#$selection))
 SELECTED_SNAPSHOT="${snapshots[$((selection_number - 1))]}"
 load_manifest "$SELECTED_SNAPSHOT"
 
-printf '\nSelected snapshot: %s\n' "$(basename "$SELECTED_SNAPSHOT")"
+ui_printf heading '\nSelected snapshot: %s\n' "$(basename "$SELECTED_SNAPSHOT")"
 printf 'Snapshot type:     %s\n' "$(<"$SELECTED_SNAPSHOT/KIND")"
 printf 'Files affected:    %s\n\n' "${#MANIFEST_PATHS[@]}"
 for i in "${!MANIFEST_PATHS[@]}"; do
@@ -186,7 +189,7 @@ for i in "${!MANIFEST_PATHS[@]}"; do
             ;;
         NEW)
             if [[ -f "$target" ]]; then
-                printf '  REMOVE   %s (it did not exist in the selected snapshot)\n' "$relative_target"
+                ui_printf warning '  REMOVE   %s (it did not exist in the selected snapshot)\n' "$relative_target"
             else
                 printf '  ENSURE ABSENT  %s\n' "$relative_target"
             fi
@@ -194,11 +197,11 @@ for i in "${!MANIFEST_PATHS[@]}"; do
     esac
 done
 
-printf '\nA separate safety snapshot of the current affected files will be created before reverting.\n'
+ui_printf warning '\nA separate safety snapshot of the current affected files will be created before reverting.\n'
 printf 'Database contents are not affected. Only the listed configuration files are changed.\n'
 read -r -p 'Type REVERT CONFIGS to continue: ' confirmation
 [[ "$confirmation" == 'REVERT CONFIGS' ]] || {
-    printf 'Aborted. No configuration files were changed.\n'
+    ui_printf warning 'Aborted. No configuration files were changed.\n'
     exit 1
 }
 
@@ -216,7 +219,7 @@ if ! SAFETY_SNAPSHOT="$(mktemp -d "$BACKUP_ROOT/${snapshot_stamp}_pre-revert_XXX
     fail "Could not create a pre-revert safety snapshot under $BACKUP_ROOT"
 fi
 if ! chmod 700 -- "$SAFETY_SNAPSHOT"; then
-    printf 'ERROR: Could not secure safety snapshot permissions. Inspect: %s\n' "$SAFETY_SNAPSHOT" >&2
+    ui_printf error 'ERROR: Could not secure safety snapshot permissions. Inspect: %s\n' "$SAFETY_SNAPSHOT" >&2
     exit 1
 fi
 printf 'pre-revert\n' > "$SAFETY_SNAPSHOT/KIND"
@@ -227,31 +230,31 @@ printf 'Created: %s\nAzerothCore directory: %s\nSource snapshot: %s\n' \
 for relative_target in "${MANIFEST_PATHS[@]}"; do
     target="$ETC_DIR/$relative_target"
     if [[ -L "$target" ]]; then
-        printf 'ERROR: Destination became a symbolic link before the safety snapshot: %s\n' "$target" >&2
+        ui_printf error 'ERROR: Destination became a symbolic link before the safety snapshot: %s\n' "$target" >&2
         printf 'Incomplete safety snapshot retained at: %s\n' "$SAFETY_SNAPSHOT" >&2
         exit 1
     elif [[ -f "$target" ]]; then
         printf 'EXISTING\t%s\n' "$relative_target" >> "$SAFETY_SNAPSHOT/manifest.tsv"
         snapshot_file="$SAFETY_SNAPSHOT/files/$relative_target"
         if ! mkdir -p -- "$(dirname "$snapshot_file")" || ! cp -a -- "$target" "$snapshot_file"; then
-            printf 'ERROR: Could not snapshot current file %s. No revert copies were started.\n' "$relative_target" >&2
+            ui_printf error 'ERROR: Could not snapshot current file %s. No revert copies were started.\n' "$relative_target" >&2
             printf 'Incomplete safety snapshot retained at: %s\n' "$SAFETY_SNAPSHOT" >&2
             exit 1
         fi
     elif [[ ! -e "$target" ]]; then
         printf 'NEW\t%s\n' "$relative_target" >> "$SAFETY_SNAPSHOT/manifest.tsv"
     else
-        printf 'ERROR: Destination is not a regular file: %s\n' "$target" >&2
+        ui_printf error 'ERROR: Destination is not a regular file: %s\n' "$target" >&2
         printf 'Incomplete safety snapshot retained at: %s\n' "$SAFETY_SNAPSHOT" >&2
         exit 1
     fi
 done
 if ! touch "$SAFETY_SNAPSHOT/SNAPSHOT_COMPLETE"; then
-    printf 'ERROR: Could not mark the safety snapshot complete. No revert copies were started.\n' >&2
+    ui_printf error 'ERROR: Could not mark the safety snapshot complete. No revert copies were started.\n' >&2
     printf 'Inspect: %s\n' "$SAFETY_SNAPSHOT" >&2
     exit 1
 fi
-printf '\nPre-revert safety snapshot created: %s\n' "$SAFETY_SNAPSHOT"
+ui_printf success '\nPre-revert safety snapshot created: %s\n' "$SAFETY_SNAPSHOT"
 
 for i in "${!MANIFEST_PATHS[@]}"; do
     relative_target="${MANIFEST_PATHS[$i]}"
@@ -262,41 +265,41 @@ for i in "${!MANIFEST_PATHS[@]}"; do
             saved_file="$SELECTED_SNAPSHOT/files/$relative_target"
             if [[ "$relative_target" == modules/*.conf ]]; then
                 if ! mkdir -p -- "$ETC_DIR/modules"; then
-                    printf 'ERROR: Could not create module config directory. Safety snapshot: %s\n' "$SAFETY_SNAPSHOT" >&2
+                    ui_printf error 'ERROR: Could not create module config directory. Safety snapshot: %s\n' "$SAFETY_SNAPSHOT" >&2
                     exit 1
                 fi
             fi
             if ! cp -a -- "$saved_file" "$target"; then
-                printf 'ERROR: Could not restore %s. The operation may be partial.\n' "$relative_target" >&2
+                ui_printf error 'ERROR: Could not restore %s. The operation may be partial.\n' "$relative_target" >&2
                 printf 'Use the pre-revert safety snapshot to return to the previous state: %s\n' "$SAFETY_SNAPSHOT" >&2
                 exit 1
             fi
             if ! cmp -s -- "$saved_file" "$target"; then
-                printf 'ERROR: Verification failed after restoring %s.\n' "$relative_target" >&2
+                ui_printf error 'ERROR: Verification failed after restoring %s.\n' "$relative_target" >&2
                 printf 'Pre-revert safety snapshot: %s\n' "$SAFETY_SNAPSHOT" >&2
                 exit 1
             fi
-            printf '  Restored %s\n' "$relative_target"
+            ui_printf success '  Restored %s\n' "$relative_target"
             ;;
         NEW)
             if [[ -f "$target" ]]; then
                 if ! rm -- "$target"; then
-                    printf 'ERROR: Could not remove newly created config %s.\n' "$relative_target" >&2
+                    ui_printf error 'ERROR: Could not remove newly created config %s.\n' "$relative_target" >&2
                     printf 'Pre-revert safety snapshot: %s\n' "$SAFETY_SNAPSHOT" >&2
                     exit 1
                 fi
             fi
             if [[ -e "$target" || -L "$target" ]]; then
-                printf 'ERROR: Verification failed; expected %s to be absent.\n' "$relative_target" >&2
+                ui_printf error 'ERROR: Verification failed; expected %s to be absent.\n' "$relative_target" >&2
                 printf 'Pre-revert safety snapshot: %s\n' "$SAFETY_SNAPSHOT" >&2
                 exit 1
             fi
-            printf '  Removed/absent %s\n' "$relative_target"
+            ui_printf success '  Removed/absent %s\n' "$relative_target"
             ;;
     esac
 done
 
-printf '\nConfiguration revert completed and verified.\n'
+ui_printf success '\nConfiguration revert completed and verified.\n'
 printf 'Restored snapshot:          %s\n' "$SELECTED_SNAPSHOT"
 printf 'Pre-revert safety snapshot: %s\n' "$SAFETY_SNAPSHOT"
 printf 'Review the resulting configs before starting authserver or worldserver.\n'

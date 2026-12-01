@@ -7,6 +7,9 @@
 #   * Site-specific values live in the settings block only.
 #   * Plain commands. A trick is allowed only with a comment saying why.
 
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/bash/ui.sh" || return 1
+
 # ---------------------------------------------------------------- settings ---
 # Set any of these before sourcing this file to override the default.
 : "${ACORE_USER:=azerothcore}"                              # service account
@@ -33,7 +36,7 @@ wow-auth() { _acore_tmux attach -t "=$ACORE_AUTH_SESSION"; }
 
 # Read-only snapshot. ss reports the actual listening addresses, including custom ports.
 wow-status() {
-    local process session state pane listeners endpoints mysql_state markers newest age now
+    local state_style process session state pane listeners endpoints mysql_state markers newest age now
     sudo -v || return
     if ! listeners=$(sudo -u "$ACORE_USER" -H ss -H -ltnp); then
         listeners=unknown
@@ -54,24 +57,29 @@ wow-status() {
             endpoints=$(awk -v name="\"$process\"" 'index($0,name) { print $4 }' <<< "$listeners")
         fi
         endpoints=${endpoints:-none visible}
-        printf '%s: %s | tmux %s: %s | TCP listeners: %s\n' \
-            "$process" "$state" "$session" "$pane" "${endpoints//$'\n'/ }"
+        case $state in
+            running) state_style=success ;;
+            *) state_style=warning ;;
+        esac
+        ui_printf "$state_style" '%s: %s' "$process" "$state"
+        printf ' | tmux %s: %s | TCP listeners: %s\n' \
+            "$session" "$pane" "${endpoints//$'\n'/ }"
     done
     mysql_state=$(systemctl is-active mysql.service) || :
     printf 'MySQL service: %s\n' "${mysql_state:-unknown}"
-    printf 'Filesystem space (server and backups):\n'
+    ui_printf heading 'Filesystem space (server and backups):\n'
     sudo df -h -- "$ACORE_ROOT" "$ACORE_BACKUP_DIR" || :
     if ! markers=$(sudo find "$ACORE_BACKUP_DIR" -regextype posix-extended -mindepth 2 -maxdepth 2 \
         -type f -regex '.*/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_(standard|full)_[A-Za-z0-9]+/COMPLETE' -printf '%T@\n'); then
-        printf 'Newest completed backup: unknown\n'
+        ui_printf warning 'Newest completed backup: unknown\n'
     elif [[ -z $markers ]]; then
-        printf 'Newest completed backup: none\n'
+        ui_printf warning 'Newest completed backup: none\n'
     else
         newest=$(sort -nr <<< "$markers" | sed -n '1p')
         now=$(date +%s)
         age=$((now - ${newest%.*}))
         if (( age < 0 )); then
-            printf 'Newest completed backup: timestamp is in the future\n'
+            ui_printf warning 'Newest completed backup: timestamp is in the future\n'
         else
             printf 'Newest completed backup: %dd %dh %dm ago\n' "$((age/86400))" "$((age/3600%24))" "$((age/60%60))"
         fi
@@ -127,7 +135,7 @@ _acore_start() {
         binary="$runtime/bin/${server}server"
         if ! sudo -u "$ACORE_USER" -H test -f "$binary" ||
             ! sudo -u "$ACORE_USER" -H test -x "$binary"; then
-            printf 'Server executable is missing or not executable by %s: %s\n' "$ACORE_USER" "$binary" >&2
+            ui_printf error 'Server executable is missing or not executable by %s: %s\n' "$ACORE_USER" "$binary" >&2
             return 1
         fi
     done
@@ -140,21 +148,21 @@ _acore_start() {
         process=${server}server
         if _acore_tmux has-session -t "=$session" 2>/dev/null; then
             _acore_server_pane "$session" "$process" >/dev/null || return
-            printf 'Already running: %s in %s.\n' "$process" "$session"
+            ui_printf success 'Already running: %s in %s.\n' "$process" "$session"
             continue
         fi
         if pgrep -x "$process" >/dev/null; then
-            printf '%s is already running outside the expected session. Inspect it with ps -C %s -o user,pid,tty,args.\n' \
+            ui_printf error '%s is already running outside the expected session. Inspect it with ps -C %s -o user,pid,tty,args.\n' \
                 "$process" "$process" >&2
             return 1
         fi
         _acore_tmux new-session -d -s "$session" -c "$runtime/bin" \
             "$runtime/bin/$process" --config "$runtime/etc/$process.conf" || return
-        printf 'Launch submitted: %s\n' "$session"
+        ui_printf heading 'Launch submitted: %s\n' "$session"
         # A detached launch can succeed even when the program exits immediately.
         sleep 1
         if ! _acore_server_pane "$session" "$process" >/dev/null 2>&1; then
-            printf 'Could not confirm %s after launch. Check its startup log. For a visible error, run it in the first-start shell.\n' \
+            ui_printf error 'Could not confirm %s after launch. Check its startup log. For a visible error, run it in the first-start shell.\n' \
                 "$process" >&2
             return 1
         fi
@@ -168,7 +176,7 @@ _acore_wait_for_stop() {
         pgrep -u "$ACORE_USER" -x "$process" >/dev/null || return 0
         sleep 1
     done
-    printf '%s is still running. Inspect its tmux console.\n' "$process" >&2
+    ui_printf error '%s is still running. Inspect its tmux console.\n' "$process" >&2
     return 1
 }
 
@@ -191,7 +199,7 @@ _acore_server_pane() {
             fi
         fi
     fi
-    printf 'Cannot confirm %s in session %s. Inspect it with: sudo -u %q -H tmux attach -t %q\n' \
+    ui_printf error 'Cannot confirm %s in session %s. Inspect it with: sudo -u %q -H tmux attach -t %q\n' \
         "$process" "$session" "$ACORE_USER" "=$session" >&2
     printf 'If it is an idle first-start shell, type exit there before retrying wow-start.\n' >&2
     return 1
@@ -213,12 +221,12 @@ wow-stop() {
         _acore_tmux send-keys -t "$pane" C-c || return
         _acore_wait_for_stop authserver || return
     fi
-    printf 'authserver and worldserver are stopped.\n'
+    ui_printf success 'authserver and worldserver are stopped.\n'
 }
 
 # ------------------------------------------------------------------ build ---
 _acore_build_usage() {
-    printf 'Usage: %s [JOBS]   (JOBS is a whole number of 1 or more; default %s)\n' \
+    ui_printf error 'Usage: %s [JOBS]   (JOBS is a whole number of 1 or more; default %s)\n' \
         "$1" "$ACORE_BUILD_JOBS" >&2
 }
 
@@ -232,11 +240,11 @@ _acore_build() {
     local jobs=$1
     shift
     if pgrep -x authserver >/dev/null || pgrep -x worldserver >/dev/null; then
-        printf 'Stop AzerothCore before rebuilding and installing.\n' >&2
+        ui_printf error 'Stop AzerothCore before rebuilding and installing.\n' >&2
         return 1
     fi
     if ! sudo -u "$ACORE_USER" -H test -f "$ACORE_ROOT/build/CMakeCache.txt"; then
-        printf 'No configured build found in %s/build.\n' "$ACORE_ROOT" >&2
+        ui_printf error 'No configured build found in %s/build.\n' "$ACORE_ROOT" >&2
         printf 'Run the first configure and build from the install chapter. Use this command for rebuilds.\n' >&2
         return 1
     fi
@@ -268,9 +276,18 @@ wow-compile() {
 # The inline script runs as the service account because it owns the checkouts.
 _acore_update_preview() {
     local scope=$1
-    sudo -u "$ACORE_USER" -H bash -s -- "$ACORE_ROOT/src" "$scope" <<'CHECK'
+    local heading='' error='' warning='' success='' reset=''
+    if ui_enabled; then
+        heading=$(ui_code heading)
+        error=$(ui_code error)
+        warning=$(ui_code warning)
+        success=$(ui_code success)
+        reset=$(ui_code reset)
+    fi
+    sudo -u "$ACORE_USER" -H bash -s -- "$ACORE_ROOT/src" "$scope" "$heading" "$error" "$warning" "$success" "$reset" <<'CHECK'
 cd "$1" || exit 1
 scope=$2
+heading=$3 error=$4 warning=$5 success=$6 reset=$7
 failed=0
 repos=()
 [[ $scope == all ]] && repos+=(.)
@@ -280,38 +297,38 @@ done
 for repo in "${repos[@]}"; do
     name=${repo##*/}
     [[ $repo == . ]] && name=core
-    printf '\n== %s\n' "$name"
+    printf '\n%s== %s%s\n' "$heading" "$name" "$reset"
     if [[ ! -e $repo/.git ]]; then
         if [[ $repo == . ]]; then
-            printf 'ERROR: not a Git checkout.\n'
+            printf '%sERROR: not a Git checkout.%s\n' "$error" "$reset"
             failed=1
         else
-            printf 'Skipped: not a Git checkout.\n'
+            printf '%sSkipped: not a Git checkout.%s\n' "$warning" "$reset"
         fi
         continue
     fi
     if ! git -C "$repo" fetch --quiet; then
-        printf 'ERROR: git fetch failed.\n'
+        printf '%sERROR: git fetch failed.%s\n' "$error" "$reset"
         failed=1
         continue
     fi
     if ! git -C "$repo" status --short --branch; then
-        printf 'ERROR: git status failed.\n'
+        printf '%sERROR: git status failed.%s\n' "$error" "$reset"
         failed=1
         continue
     fi
     if ! git -C "$repo" rev-parse --verify --quiet '@{upstream}' >/dev/null; then
-        printf 'ERROR: no upstream branch is set, so there is nothing to compare.\n'
+        printf '%sERROR: no upstream branch is set, so there is nothing to compare.%s\n' "$error" "$reset"
         failed=1
         continue
     fi
     if ! incoming=$(git -C "$repo" log -5 --oneline 'HEAD..@{upstream}'); then
-        printf 'ERROR: git log failed.\n'
+        printf '%sERROR: git log failed.%s\n' "$error" "$reset"
         failed=1
         continue
     fi
     if [[ -z $incoming ]]; then
-        printf 'Up to date.\n'
+        printf '%sUp to date.%s\n' "$success" "$reset"
     else
         printf 'Incoming commits (newest 5):\n%s\n' "$incoming"
     fi
@@ -334,7 +351,7 @@ wow-conf() {
     local -a names=() exact=() partial=()
 
     list=$(sudo -u "$ACORE_USER" -H find "$etc" -maxdepth 2 -type f -name '*.conf') || return
-    [[ -n $list ]] || { printf 'No .conf files found under %s.\n' "$etc" >&2; return 1; }
+    [[ -n $list ]] || { ui_printf error 'No .conf files found under %s.\n' "$etc" >&2; return 1; }
     while IFS= read -r file; do
         name=${file#"$etc"/}
         names+=("${name%.conf}")
@@ -356,24 +373,24 @@ wow-conf() {
     if (( ${#exact[@]} == 1 )); then
         sudo -u "$ACORE_USER" -H nano "$etc/${exact[0]}.conf"
     elif (( ${#exact[@]} > 1 )); then
-        printf 'More than one file is named "%s":\n' "$query" >&2
+        ui_printf error 'More than one file is named "%s":\n' "$query" >&2
         printf '  %s\n' "${exact[@]}" >&2
         return 1
     elif (( ${#partial[@]} == 1 )); then
         sudo -u "$ACORE_USER" -H nano "$etc/${partial[0]}.conf"
     elif (( ${#partial[@]} > 1 )); then
-        printf '"%s" matches more than one file. Use a longer name:\n' "$query" >&2
+        ui_printf error '"%s" matches more than one file. Use a longer name:\n' "$query" >&2
         printf '  %s\n' "${partial[@]}" >&2
         return 1
     else
-        printf 'No configuration file matches "%s". Run wow-conf to list them.\n' "$query" >&2
+        ui_printf error 'No configuration file matches "%s". Run wow-conf to list them.\n' "$query" >&2
         return 1
     fi
 }
 
 _acore_edit_config() {
     local file="$ACORE_ROOT/env/dist/etc/$1"
-    sudo -u "$ACORE_USER" -H test -f "$file" || { printf 'Config missing or inaccessible: %s\n' "$file" >&2; return 1; }
+    sudo -u "$ACORE_USER" -H test -f "$file" || { ui_printf error 'Config missing or inaccessible: %s\n' "$file" >&2; return 1; }
     sudo -u "$ACORE_USER" -H nano "$file"
 }
 wow-cfg-world() { _acore_edit_config worldserver.conf; }
@@ -387,7 +404,7 @@ wow-cfg-pb() { _acore_edit_config modules/playerbots.conf; }
 _acore_require_script() {
     local path="$ACORE_SCRIPT_DIR/$1"
     if [[ ! -r "$path" ]]; then
-        printf 'Script missing: %s. See the srv-learn install chapter, step 2 (Install the server shortcuts).\n' "$path" >&2
+        ui_printf error 'Script missing: %s. See the srv-learn install chapter, step 2 (Install the server shortcuts).\n' "$path" >&2
         return 1
     fi
 }
@@ -400,7 +417,7 @@ _acore_archive() {
     local -a overrides=()
     if [[ -v WOW_STANDARD_DBS ]]; then overrides+=("WOW_STANDARD_DBS=$WOW_STANDARD_DBS"); fi
     if [[ -v WOW_FULL_DBS ]]; then overrides+=("WOW_FULL_DBS=$WOW_FULL_DBS"); fi
-    sudo -H env "${overrides[@]}" ACORE_DIR="$ACORE_ROOT" WOW_BACKUP_DIR="$ACORE_BACKUP_DIR" \
+    sudo -H env NO_COLOR="${NO_COLOR:-}" "${overrides[@]}" ACORE_DIR="$ACORE_ROOT" WOW_BACKUP_DIR="$ACORE_BACKUP_DIR" \
         bash "$ACORE_SCRIPT_DIR/$script" "$@"
 }
 
@@ -413,7 +430,7 @@ wow-restore() { _acore_archive wow-restore.sh "$@"; }
 _acore_config() {
     local script=$1
     _acore_require_script "$script" || return
-    sudo -u "$ACORE_USER" -H env ACORE_DIR="$ACORE_ROOT" ACORE_SOURCE_DIR="$ACORE_ROOT/src" \
+    sudo -u "$ACORE_USER" -H env NO_COLOR="${NO_COLOR:-}" ACORE_DIR="$ACORE_ROOT" ACORE_SOURCE_DIR="$ACORE_ROOT/src" \
         bash "$ACORE_SCRIPT_DIR/$script"
 }
 

@@ -8,11 +8,13 @@ set -Eeuo pipefail
 SCRIPT_NAME="${0##*/}"
 
 fail() {
-    printf 'ERROR: %s\n' "$*" >&2
+    ui_printf error 'ERROR: %s\n' "$*" >&2
     exit 1
 }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/lib/bash/ui.sh" || exit 1
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/wow-archive-settings.sh" || fail "Install wow-archive-settings.sh alongside $SCRIPT_NAME."
 
@@ -45,7 +47,7 @@ case "${1:-}" in
 esac
 
 if [[ -z ${ACORE_DIR:-} ]]; then
-    printf 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
+    ui_printf error 'Set ACORE_DIR to the AzerothCore installation directory.\n' >&2
     exit 2
 fi
 
@@ -117,7 +119,7 @@ chmod 700 -- "$BACKUP_ROOT_REAL" || fail "Could not set private permissions on b
 [[ -w "$BACKUP_ROOT_REAL" ]] || fail "Backup root is not writable: $BACKUP_ROOT_REAL"
 
 printf '\n============================================================\n'
-printf 'AZEROTHCORE DATABASE BACKUP — %s\n' "${BACKUP_TYPE^^}"
+ui_printf heading 'AZEROTHCORE DATABASE BACKUP — %s\n' "${BACKUP_TYPE^^}"
 printf '============================================================\n'
 printf 'Installation: %s\n' "$ACORE_DIR_REAL"
 printf 'Archive root: %s\n' "$BACKUP_ROOT_REAL"
@@ -127,7 +129,7 @@ printf 'Filesystem space before backup:\n'
 df -h -- "$BACKUP_ROOT_REAL" | tail -n 1
 printf '\nThe server processes are stopped. The backup will not start or stop them.\n'
 printf 'Each database export uses a global read lock while mysqldump runs; the lock is released between database exports.\n'
-printf 'Do not run HeidiSQL edits or other manual SQL writes until the whole backup has finished.\n'
+ui_printf warning 'Do not run HeidiSQL edits or other manual SQL writes until the whole backup has finished.\n'
 printf 'No existing backup will be deleted.\n\n'
 
 TIMESTAMP="$(date +%Y-%m-%d_%H-%M-%S)"
@@ -140,10 +142,10 @@ cleanup() {
         case "$STAGING_DIR" in
             "$BACKUP_ROOT_REAL"/.staging_*)
                 printf 'Removing incomplete staging directory: %s\n' "$STAGING_DIR" >&2
-                rm -rf -- "$STAGING_DIR" || printf 'WARNING: Could not remove incomplete staging directory: %s\n' "$STAGING_DIR" >&2
+                rm -rf -- "$STAGING_DIR" || ui_printf warning 'WARNING: Could not remove incomplete staging directory: %s\n' "$STAGING_DIR" >&2
                 ;;
             *)
-                printf 'WARNING: Refusing automatic cleanup of unexpected path: %s\n' "$STAGING_DIR" >&2
+                ui_printf warning 'WARNING: Refusing automatic cleanup of unexpected path: %s\n' "$STAGING_DIR" >&2
                 ;;
         esac
     fi
@@ -161,7 +163,7 @@ FINAL_DIR="$BACKUP_ROOT_REAL/${TIMESTAMP}_${BACKUP_TYPE}_${STAGING_TOKEN}"
 
 mkdir -m 700 -- "$STAGING_DIR/config" || fail 'Could not create configuration snapshot directory.'
 
-printf 'Copying live configuration files...\n'
+ui_printf heading 'Copying live configuration files...\n'
 cp -a -- "$ETC_DIR/." "$STAGING_DIR/config/" || fail 'Configuration copy failed; no completed archive will be created.'
 
 # cp -a preserves source modes. A recovery snapshot may contain secrets, so
@@ -174,7 +176,7 @@ find "$STAGING_DIR/config" -depth -type d -exec chmod 700 -- {} + \
 
 diff -qr -- "$ETC_DIR" "$STAGING_DIR/config" >/dev/null \
     || fail 'Configuration snapshot verification failed; no completed archive will be created.'
-printf '  Configuration snapshot copied, secured and verified.\n\n'
+ui_printf success '  Configuration snapshot copied, secured and verified.\n\n'
 
 # Record enough provenance to identify which server/module sources were paired
 # with this database snapshot. A missing Git checkout is recorded, not fatal.
@@ -236,7 +238,7 @@ git_revision() {
 } > "$STAGING_DIR/manifest.txt" || fail 'Could not write backup manifest.'
 chmod 600 -- "$STAGING_DIR/manifest.txt"
 
-printf 'Exporting databases...\n'
+ui_printf heading 'Exporting databases...\n'
 for database in "${DATABASES[@]}"; do
     check_server_stopped
     dump_file="$STAGING_DIR/${database}.sql.gz"
@@ -255,7 +257,7 @@ for database in "${DATABASES[@]}"; do
         --dump-date \
         --default-character-set=utf8mb4 \
         --databases "$database" | gzip -6 > "$dump_file"; then
-        printf 'FAILED\n' >&2
+        ui_printf error 'FAILED\n' >&2
         fail "Database export failed for $database. No completed archive will be created."
     fi
     [[ -s "$dump_file" ]] || fail "Database dump is empty: $database"
@@ -269,11 +271,11 @@ for database in "${DATABASES[@]}"; do
         || fail "The dump for $database does not end with mysqldump's completion line, so it may be cut short. No completed archive will be created."
     chmod 600 -- "$dump_file" || fail "Could not secure database dump: $database"
     check_server_stopped
-    printf 'dumped and gzip-verified\n'
+    ui_printf success 'dumped and gzip-verified\n'
 done
 
 check_server_stopped
-printf '\nGenerating SHA-256 checksums...\n'
+ui_printf heading '\nGenerating SHA-256 checksums...\n'
 (
     cd -- "$STAGING_DIR"
     find . -type f ! -name 'checksums.sha256' ! -name 'COMPLETE' -print0 \
@@ -282,7 +284,7 @@ printf '\nGenerating SHA-256 checksums...\n'
     sha256sum --check --quiet checksums.sha256
 ) || fail 'Checksum generation or verification failed; no completed archive will be created.'
 chmod 600 -- "$STAGING_DIR/checksums.sha256" || fail 'Could not secure checksum file.'
-printf '  All stored files passed SHA-256 verification.\n'
+ui_printf success '  All stored files passed SHA-256 verification.\n'
 
 # COMPLETE is deliberately the final file created inside staging. The directory
 # becomes visible as a normal archive only after a same-filesystem rename.
@@ -292,7 +294,7 @@ chmod 600 -- "$STAGING_DIR/COMPLETE"
 mv -T -- "$STAGING_DIR" "$FINAL_DIR" || fail 'Could not publish completed backup archive.'
 STAGING_DIR=""
 
-printf '\n<%s> backup completed successfully.\n' "${BACKUP_TYPE^^}"
+ui_printf success '\n<%s> backup completed successfully.\n' "${BACKUP_TYPE^^}"
 printf 'Archive: %s\n' "$FINAL_DIR"
 printf 'Size:    %s\n' "$(du -sh -- "$FINAL_DIR" | awk '{print $1}')"
 printf 'Contents: %s database dump(s), configuration snapshot, manifest and checksums.\n' "${#DATABASES[@]}"
