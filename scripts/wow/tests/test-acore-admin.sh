@@ -101,12 +101,18 @@ printf 'tmux %s\n' "$*" >> "$TEST_LOG"
 case $1 in
     has-session) [[ -f $TEST_STATE/has-session ]]; exit ;;
     new-session)
+        [[ ! -f $TEST_STATE/dead-pane ]] || exit 0
         case $* in
             *worldserver*) echo 'worldserver 4242' >> "$TEST_STATE/running" ;;
             *authserver*) echo 'authserver 4343' >> "$TEST_STATE/running" ;;
         esac
         ;;
+    capture-pane) printf 'fixture startup failed\n' ;;
     list-panes)
+        if [[ $* == *pane_dead* ]]; then
+            if [[ -f $TEST_STATE/dead-pane ]]; then printf '1\n'; else printf '0\n'; fi
+            exit
+        fi
         case $* in
             *world*) printf '%%1 4242 /dev/pts/1\n' ;;
             *auth*) printf '%%2 4343 /dev/pts/2\n' ;;
@@ -603,9 +609,12 @@ chmod +x "$bin/worldserver"
 log_clear
 run_fn wow-start
 assert_rc 0 "wow-start"
+assert_contains "$(<"$TEST_LOG")" 'remain-on-exit failed' "early failure output is retained"
 RT="$ACORE_ROOT/env/dist"
-assert_contains "$(<"$TEST_LOG")" "tmux new-session -d -s wow-auth -c $RT/bin $RT/bin/authserver --config $RT/etc/authserver.conf" "authserver launch"
-assert_contains "$(<"$TEST_LOG")" "tmux new-session -d -s wow-world -c $RT/bin $RT/bin/worldserver --config $RT/etc/worldserver.conf" "worldserver launch"
+assert_contains "$(<"$TEST_LOG")" "tmux new-session -d -s wow-auth -c $RT/bin" "auth launch directory"
+assert_contains "$(<"$TEST_LOG")" "$RT/bin/authserver --config $RT/etc/authserver.conf" "authserver launch"
+assert_contains "$(<"$TEST_LOG")" "tmux new-session -d -s wow-world -c $RT/bin" "world launch directory"
+assert_contains "$(<"$TEST_LOG")" "$RT/bin/worldserver --config $RT/etc/worldserver.conf" "worldserver launch"
 printf 'worldserver 4242\nauthserver 4343\n' > "$TEST_STATE/running"
 log_clear
 run_fn wow-stop
@@ -615,6 +624,19 @@ assert_contains "$(<"$TEST_LOG")" "tmux send-keys -t %1 C-u server shutdown 20 E
 assert_contains "$(<"$TEST_LOG")" "tmux send-keys -t %2 C-c" "Ctrl+C sent to the auth pane"
 assert_contains "$(<"$TEST_LOG")" "pgrep user=testsvc name=worldserver" "process checks use the service account setting"
 : > "$TEST_STATE/running"
+touch "$TEST_STATE/dead-pane"
+run_fn wow-start-world
+assert_rc 1 "a newly dead pane is reported as a launch failure"
+assert_contains "$out" "fixture startup failed" "recent console output is printed"
+assert_contains "$out" "close this dead session" "retry guidance is printed"
+touch "$TEST_STATE/has-session"
+log_clear
+run_fn wow-start-world
+assert_rc 1 "a retained pane blocks retry until inspected"
+assert_contains "$out" "fixture startup failed" "retained console is captured on retry"
+assert_not_contains "$(<"$TEST_LOG")" "tmux new-session" "nothing is restarted"
+assert_not_contains "$(<"$TEST_LOG")" "tmux kill-session" "nothing is destroyed"
+rm "$TEST_STATE/dead-pane" "$TEST_STATE/has-session"
 pass
 
 # ------------------------------------------------------------------ Stage h ---

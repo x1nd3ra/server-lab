@@ -174,7 +174,7 @@ _acore_start() {
         esac
         process=${server}server
         if _acore_tmux has-session -t "=$session" 2>/dev/null; then
-            _acore_server_pane "$session" "$process" >/dev/null || return
+            _acore_server_pane "$session" "$process" >/dev/null || { _acore_start_failure "$session"; return 1; }
             ui_printf success 'Already running: %s in %s.\n' "$process" "$session"
             continue
         fi
@@ -183,18 +183,33 @@ _acore_start() {
                 "$process" "$process" >&2
             return 1
         fi
+        # The pane shell expands TMUX_PANE and sets retention before the server starts.
+        # shellcheck disable=SC2016
         _acore_tmux new-session -d -s "$session" -c "$runtime/bin" \
-            "$runtime/bin/$process" --config "$runtime/etc/$process.conf" || return
+            bash -c 'tmux set-option -w -t "$TMUX_PANE" remain-on-exit failed || exit
+                exec "$@"' bash "$runtime/bin/$process" --config "$runtime/etc/$process.conf" || return
         ui_printf heading 'Launch submitted: %s\n' "$session"
         # A detached launch can succeed even when the program exits immediately.
         sleep 1
         if ! _acore_server_pane "$session" "$process" >/dev/null 2>&1; then
-            ui_printf error 'Could not confirm %s after launch. Check its startup log. For a visible error, run it in the first-start shell.\n' \
+            ui_printf error 'Could not confirm %s after launch. Inspect the console for startup errors.\n' \
                 "$process" >&2
+            _acore_start_failure "$session"
             return 1
         fi
     done
     printf 'Inspect startup with wow-%s.\n' "$server"
+}
+
+# A retained pane can be inspected later, including failures after the initial check.
+_acore_start_failure() {
+    local session=$1 state
+    state=$(_acore_tmux list-panes -s -t "=$session" -F '#{pane_dead}') || return
+    if [[ $state == 1 ]]; then
+        _acore_tmux capture-pane -pt "=$session" -S -40 >&2 || :
+        ui_printf warning 'After reading the error, close this dead session before retrying: sudo -u %q -H tmux kill-session -t %q\n' \
+            "$ACORE_USER" "=$session" >&2
+    fi
 }
 
 _acore_wait_for_stop() {
@@ -228,7 +243,7 @@ _acore_server_pane() {
     fi
     ui_printf error 'Cannot confirm %s in session %s. Inspect it with: sudo -u %q -H tmux attach -t %q\n' \
         "$process" "$session" "$ACORE_USER" "=$session" >&2
-    printf 'If it is an idle first-start shell, type exit there before retrying wow-start.\n' >&2
+    printf 'If this is an idle shell you opened, type exit there before retrying startup.\n' >&2
     return 1
 }
 

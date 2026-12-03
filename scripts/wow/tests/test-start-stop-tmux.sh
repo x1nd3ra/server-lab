@@ -10,6 +10,13 @@ root=$(mktemp -d)
 socket=$root/tmux.sock
 mux() { tmux -f /dev/null -S "$socket" "$@"; }
 cleanup() {
+    local status=$?
+    if (( status != 0 )); then
+        printf 'Fixture events at failure:\n' >&2
+        cat "$root/acore/env/dist/bin/events" >&2 2>/dev/null || :
+        mux list-panes -a -F '#{session_name} #{pane_pid} #{pane_tty} dead=#{pane_dead} command=#{pane_current_command}' >&2 || :
+        ps -C authserver,worldserver -o pid,ppid,pgid,tpgid,stat,tty,args >&2 || :
+    fi
     mux kill-server 2>/dev/null || true
     rm -rf -- "$root"
 }
@@ -86,7 +93,7 @@ check_stop
 shell_session test-auth
 shell_session test-world
 expect_failure wow-start
-grep -F 'idle first-start shell' "$root/output"
+grep -F 'idle shell you opened' "$root/output"
 touch "$bin/fail-authserver"
 mux send-keys -t test-auth './authserver' Enter
 visible_error() { mux capture-pane -pt test-auth | grep -F "fixture startup failed"; }
@@ -132,6 +139,11 @@ touch "$bin/fail-worldserver"
 expect_failure wow-start
 grep -Fx 'Launch submitted: test-world' "$root/output"
 grep -F 'Could not confirm worldserver after launch.' "$root/output"
+grep -F 'fixture startup failed' "$root/output"
+[[ $(mux list-panes -t test-world -F '#{pane_dead}') == 1 ]]
+expect_failure wow-start-world
+grep -F 'fixture startup failed' "$root/output"
+mux kill-session -t =test-world
 rm "$bin/fail-worldserver"
 wow-start > "$root/output"
 grep -Fx 'Already running: authserver in test-auth.' "$root/output"

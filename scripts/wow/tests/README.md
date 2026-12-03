@@ -48,3 +48,9 @@ The MySQL test:
 The throwaway instance is prepared with `mysqld --initialize-insecure` ([MySQL reference](https://dev.mysql.com/doc/refman/8.4/en/data-directory-initialization.html)).
 
 If the logs suggest an AppArmor denial for `mysqld` using `/var/tmp`, read the exact denial. Do not disable AppArmor and do not use the production datadir.
+
+Run `bash scripts/wow/tests/test-start-stop-tmux.sh` on an idle disposable
+host with real tmux. It uses a private socket and stand-in servers to check
+startup failure output, retry after closing a dead pane, and orderly shutdown.
+On failure it prints fixture events, pane state, and process ownership of the
+terminal before cleanup. ShellCheck is a contributor check.
